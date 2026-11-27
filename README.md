@@ -17,8 +17,9 @@ Picture viewer that builds albums from folders, reads Picasa metadata, and runs 
 
 ## Browsing
 
-- Grid: arrow keys move, Return/Space or double-click opens a photo.
+- Grid: arrow keys move, Return/Space or double-click opens a photo. I (or the Info button) shows the selected photo's info in the inspector.
 - Viewer: ←/→ previous/next, Esc/Return back to grid, I info panel, F face names.
+- Info panel: name, folder, rating, caption, tags, people, plus camera (model, lens, software), exposure (focal length, aperture, shutter, ISO, exposure compensation, mode, metering, flash, white balance), file (date taken, dimensions, size, format, color profile) and GPS location with Open in Maps.
 - Select several albums and folders in the sidebar (⌘-click, ⇧-click) to browse their photos together, without duplicates.
 - Search matches name, caption, tags, people and Picasa album names. Scope: **Selected Folders** or **All Albums** (scope bar under the search field, or the picker at the top of the Filters panel).
 - Filters panel: starred/rated, tags, people (AND across selections), using the same scope.
