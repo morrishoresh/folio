@@ -1,0 +1,75 @@
+# Folio
+
+Picture viewer that builds albums from folders, reads Picasa metadata, and runs slideshows.
+
+## Albums
+
+- An album is one or more folders, optionally including subfolders.
+- **New Album from Folder…** (⌘O).
+- **New Albums from Subfolders…** (⇧⌘O): one album per immediate subfolder, placed in a sidebar group named after the parent. Subfolders that already are albums move into the group.
+- In the sidebar, each album expands into its folder hierarchy. Selecting a folder shows its photos; the Include Subfolders toolbar toggle switches between the folder's whole subtree and only its own photos.
+- Ignore rules, global (Settings > Ignore) plus per album (Album Settings toolbar button):
+  - Folder names, matched at any depth, case-insensitive, `*` and `?` wildcards. `foo` skips every folder named `foo`.
+  - Specific folders, with everything below them.
+  - File types by extension (`png, gif`).
+- Right-click a folder in the sidebar: Ignore This Folder, Ignore Folders Named "x" in This Album, or in All Albums.
+- Hidden files and folders (including Picasa's `.picasaoriginals` and Folio's `.folio-backup`) and packages are always skipped.
+
+## Browsing
+
+- Grid: arrow keys move, Return/Space or double-click opens a photo.
+- Viewer: ←/→ previous/next, Esc/Return back to grid, I info panel, F face names.
+- Select several albums and folders in the sidebar (⌘-click, ⇧-click) to browse their photos together, without duplicates.
+- Search matches name, caption, tags, people and Picasa album names. Scope: **Selected Folders** or **All Albums** (scope bar under the search field, or the picker at the top of the Filters panel).
+- Filters panel: starred/rated, tags, people (AND across selections), using the same scope.
+
+## Picasa metadata
+
+Read from `.picasa.ini` / `Picasa.ini` in each folder, plus the image's own IPTC/XMP and any `.xmp` sidecar:
+
+- `star=yes`, `caption=`, `keywords=`, named `faces=` (names from `[Contacts2]` and Picasa's `contacts.xml` if present), `albums=`, `rotate=`.
+- Picasa's non-destructive rotation is applied when displaying.
+
+**Convert Picasa Metadata…** (album ⋯ menu) writes it as standard XMP:
+
+| Picasa | XMP |
+|---|---|
+| tags, IPTC-IIM keywords | `dc:subject` (IPTC Keywords kept in sync) |
+| caption | `dc:description` |
+| star | `xmp:Rating` = 5 |
+| named faces | MWG regions (`mwg-rs:Regions`) |
+| albums | `lr:hierarchicalSubject` `Picasa Albums\|<name>` |
+| rotation | EXIF orientation (JPEG/PNG/TIFF only; then removed from `.picasa.ini`) |
+
+- **Image file** mode: metadata is added to JPEG/PNG/TIFF/HEIC without re-encoding pixels; other formats (RAW) get a sidecar `name.xmp`.
+- **Sidecar only** mode: originals untouched.
+- Existing values are kept; only missing data is added. Re-running is a no-op.
+- Each changed file is first copied to a hidden `.folio-backup` folder next to it (on by default). File dates and permissions are preserved.
+
+## Storage
+
+All in `~/Library/Application Support/Folio/`; nothing is written to album folders except by Convert Picasa Metadata.
+
+- `library.json`: albums and settings.
+- `Cache/albums/`: last scan of each album (file list and metadata). Shown at once on open; then the folders are rescanned and only files whose size, modification date, status-change date or sidecar changed are re-read. `.picasa.ini` files are always re-read.
+- `Cache/thumbnails/`: grid thumbnails (512 px JPEG).
+- Trimmed automatically 10 s after launch and shortly after each scan or album deletion:
+  - scans of deleted albums,
+  - thumbnails of photos no longer in any album (deleted, changed, or now ignored),
+  - then the least recently used thumbnails, down to 90% of the limit in Settings > Cache (default 2 GB).
+- Settings > Cache also shows the size and clears the cache.
+
+## Build
+
+```sh
+./build.sh            # builds build/Folio.app
+./build.sh install    # also copies it to /Applications
+```
+
+Requires Xcode (SwiftUI macros are not in the Command Line Tools). macOS 14+.
+
+## Limits
+
+- Direction of Picasa's `rotate=rotate(n)` (taken as n × 90° clockwise) and whether face rectangles are relative to the rotated image are not verified against a real Picasa library. Check a few rotated photos with faces before converting.
+- HEIC rotation is not converted (stays in `.picasa.ini`).
+- Folio is ad-hoc signed, so macOS asks again for Pictures/Desktop folder access after each rebuild.
