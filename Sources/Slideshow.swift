@@ -77,6 +77,9 @@ private struct SlideshowView: View {
     }
 
     @State private var slide: Slide?
+    /// The outgoing slide, kept underneath while `fade` animates from 0 to 1.
+    @State private var previous: Slide?
+    @State private var fade = 1.0
     @State private var paused = false
     @State private var showHelp = true
     @State private var finished = false
@@ -85,14 +88,25 @@ private struct SlideshowView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let slide, let image = slide.image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-                    .id(slide.index)
-                    .transition(.opacity)
-                    .ignoresSafeArea()
+            // Additive crossfade: outgoing at (1 - fade) plus incoming at fade always sums to full
+            // brightness over the black background, so there is no dip to dark halfway through.
+            ZStack {
+                if let previous, let image = previous.image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .opacity(1 - fade)
+                }
+                if let slide, let image = slide.image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .opacity(fade)
+                        .blendMode(.plusLighter)
+                }
             }
+            .compositingGroup()
+            .ignoresSafeArea()
             VStack {
                 if showHelp {
                     Text("Space pause  ·  ← → previous / next  ·  Esc exit")
@@ -158,8 +172,21 @@ private struct SlideshowView: View {
         let p = photos[i]
         let image = await ImageLoader.shared.image(p.url, maxPixel: maxPixel, rotation: p.rotation)
         NSCursor.setHiddenUntilMouseMoves(true)
-        withAnimation(settings.fade ? .easeInOut(duration: 0.8) : nil) {
-            slide = Slide(index: i, image: image)
+        let duration = 0.8
+        let next = Slide(index: i, image: image)
+        if settings.fade, slide != nil {
+            previous = slide
+            fade = 0
+            slide = next
+            withAnimation(.easeInOut(duration: duration)) { fade = 1 }
+            Task {
+                try? await Task.sleep(for: .seconds(duration))
+                if slide == next { previous = nil }
+            }
+        } else {
+            previous = nil
+            fade = 1
+            slide = next
         }
         let n = photos[(i + 1) % photos.count]
         Task { _ = await ImageLoader.shared.image(n.url, maxPixel: maxPixel, rotation: n.rotation) }
