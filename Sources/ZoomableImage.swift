@@ -169,6 +169,60 @@ final class ZoomScrollView: NSScrollView {
 
     private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
 
+    /// Physical panel pixels per point. On a scaled ("looks like") resolution this differs from the backing
+    /// scale: a 4K panel at "looks like 3008×1692" renders at 2× and shrinks to 3840 pixels, 1.277 per point.
+    private var physicalScale: CGFloat {
+        guard let screen = window?.screen ?? NSScreen.main else { return scale }
+        return Self.physicalPixelsPerPoint(screen)
+    }
+
+    static func physicalPixelsPerPoint(_ screen: NSScreen) -> CGFloat {
+        let nativeFlag: UInt32 = 0x0200_0000   // kDisplayModeNativeFlag (IOKit/graphics/IOGraphicsTypes.h)
+        guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+              let modes = CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary)
+                as? [CGDisplayMode],
+              let native = modes.first(where: { $0.ioFlags & nativeFlag != 0 }), screen.frame.width > 0
+        else { return screen.backingScaleFactor }
+        return CGFloat(native.pixelWidth) / screen.frame.width
+    }
+
+    /// Size of the full-resolution image as displayed, in pixels.
+    private var pixelSize = CGSize(width: 1, height: 1)
+
+    /// One document point per physical screen pixel's worth of image at magnification 1,
+    /// so 100% (Actual Size) shows one image pixel per pixel of the panel.
+    private func sizeCanvas() {
+        let p = physicalScale
+        canvas.frame = NSRect(x: 0, y: 0, width: pixelSize.width / p, height: pixelSize.height / p)
+    }
+
+    // The window moved to a display with a different pixel density.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        rescaleForScreen()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(rescaleForScreen),
+                                                   name: NSWindow.didChangeScreenNotification, object: window)
+        }
+        rescaleForScreen()
+    }
+
+    @objc private func rescaleForScreen() {
+        guard photoID != nil else { return }
+        let old = canvas.frame.width
+        sizeCanvas()
+        guard old > 0, abs(canvas.frame.width - old) > 0.5 else { return }
+        updateLimits()
+        // Keep the same on-screen size, or stay fitted.
+        magnification = fitMode ? fitMagnification : magnification * old / canvas.frame.width
+        reportState()
+    }
+
     func show(photoID: URL, image: CGImage?, pixelSize: CGSize, faces: [Face], previous: NeighborImage?, next: NeighborImage?) {
         canvas.faces = faces
         var image = image
@@ -184,9 +238,8 @@ final class ZoomScrollView: NSScrollView {
             if !slid && self.photoID != nil { canvas.crossfade() }
             self.photoID = photoID
             loadedPixels = 0
-            let size = pixelSize.width > 0 ? pixelSize : CGSize(width: image?.width ?? 1, height: image?.height ?? 1)
-            // One document point per screen point at magnification 1, i.e. 100% is actual pixels.
-            canvas.frame = NSRect(x: 0, y: 0, width: size.width / scale, height: size.height / scale)
+            self.pixelSize = pixelSize.width > 0 ? pixelSize : CGSize(width: image?.width ?? 1, height: image?.height ?? 1)
+            sizeCanvas()
             fitMode = true
             updateLimits()
             magnification = fitMagnification
