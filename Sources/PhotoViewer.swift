@@ -29,7 +29,7 @@ struct PhotoViewer: View {
         ZStack(alignment: .bottom) {
             PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
             SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
-            if showInfo { InfoOverlay(photo: photo, top: Filmstrip.margin) }
+            InfoOverlay(photo: photo, top: Filmstrip.margin, shown: showInfo)
             if photos.count > 1 {
                 // Always present, so showing and hiding are both a slide and fade (not an insertion/removal).
                 Filmstrip(photos: photos, current: $current)
@@ -475,10 +475,12 @@ private struct EnclosingScrollViewFinder: NSViewRepresentable {
 
 
 /// The info panel as a translucent layer over the right side of the photo.
+/// Always present, so hiding it slides and fades it out too: an AppKit-backed Form is removed without its transition.
 struct InfoOverlay: View {
     let photo: Photo
     /// Gap above the panel.
     let top: CGFloat
+    let shown: Bool
 
     var body: some View {
         InfoPanel(photo: photo)
@@ -490,8 +492,10 @@ struct InfoOverlay: View {
             .environment(\.colorScheme, .dark)
             .padding(.top, top)
             .padding([.trailing, .bottom], Filmstrip.margin)
+            .offset(x: shown ? 0 : 320 + Filmstrip.margin)
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-            .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 }
 

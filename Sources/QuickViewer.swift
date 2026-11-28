@@ -320,9 +320,7 @@ struct QuickViewerView: View {
         ZStack {
             PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
             SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
-            if showInfo {
-                InfoOverlay(photo: photo, top: ControlPanel.height + 8)
-            }
+            InfoOverlay(photo: photo, top: ControlPanel.height + 8, shown: showInfo)
             if photos.count > 1 {
                 // Always present, so showing and hiding are both a slide and fade (not an insertion/removal).
                 Filmstrip(photos: photos, current: $model.current)
