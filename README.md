@@ -33,6 +33,12 @@ Picture viewer that builds albums from folders, reads Picasa metadata, and runs 
 - Search matches name, caption, tags, people and Picasa album names. Scope: **Selected Folders** or **All Albums** (scope bar under the search field, or the picker at the top of the Filters panel).
 - Filters panel: starred/rated, tags, people (AND across selections), using the same scope.
 
+## Slideshow
+
+- ▶ in the toolbar plays the shown photos, starting at the selected one (Settings > Slideshow: interval, shuffle, loop, crossfade, captions).
+- Covers the whole screen, menu bar and Dock included, with no window buttons. Space pauses, ← / → step, Esc ends it.
+- Switching to another app hides it; it reappears on returning to Folio.
+
 ## Picasa metadata
 
 Read from `.picasa.ini` / `Picasa.ini` in each folder, plus the image's own IPTC/XMP and any `.xmp` sidecar:

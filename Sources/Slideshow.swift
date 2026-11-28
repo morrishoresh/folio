@@ -1,16 +1,25 @@
 import AppKit
 import SwiftUI
 
-/// Full-screen slideshow in its own window.
+/// The slideshow window: borderless, so it can become key (borderless windows cannot by default).
+private final class SlideshowPanel: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+/// Slideshow covering the whole screen, menu bar and Dock included.
+///
+/// It is a borderless window above the menu bar rather than a native full-screen Space: in full screen the
+/// menu bar and window buttons can stay visible, depending on the menu bar setting. It hides while another
+/// app is active, so it never covers that app.
 @MainActor
 enum SlideshowWindow {
     private static var window: NSWindow?
-    private static var closeObserver: NSObjectProtocol?
-    private static var exitObserver: NSObjectProtocol?
+    private static var observers: [NSObjectProtocol] = []
 
     static func show(photos: [Photo], startIndex: Int, settings: SlideshowSettings) {
         guard !photos.isEmpty else { return }
-        window?.close()
+        close()
 
         var order = Array(photos.indices)
         if settings.shuffle {
@@ -20,47 +29,47 @@ enum SlideshowWindow {
             order = Array(order[startIndex...] + order[..<startIndex])
         }
 
-        let screen = NSScreen.main ?? NSScreen.screens[0]
-        let w = NSWindow(contentRect: screen.frame, styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-                         backing: .buffered, defer: false, screen: screen)
-        w.title = "Slideshow"
-        w.titlebarAppearsTransparent = true
-        w.titleVisibility = .hidden
+        let screen = NSApp.keyWindow?.screen ?? NSScreen.main ?? NSScreen.screens[0]
+        let w = SlideshowPanel(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        w.setFrame(screen.frame, display: false)
+        w.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+        w.hidesOnDeactivate = true
+        // Appear on the current Space, including a Space where Folio's window is in full screen.
+        w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         w.backgroundColor = .black
+        w.isOpaque = true
         w.isReleasedWhenClosed = false
-        w.collectionBehavior = [.fullScreenPrimary]
         w.contentView = NSHostingView(rootView: SlideshowView(
-            photos: order.map { photos[$0] }, settings: settings, maxPixel: Int(max(screen.frame.width, screen.frame.height) * screen.backingScaleFactor),
+            photos: order.map { photos[$0] }, settings: settings,
+            maxPixel: Int(max(screen.frame.width, screen.frame.height) * screen.backingScaleFactor),
             close: { close() }
         ))
         window = w
-        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                NSCursor.setHiddenUntilMouseMoves(false)
-                if let o = closeObserver { NotificationCenter.default.removeObserver(o) }
-                closeObserver = nil
-                window = nil
-            }
-        }
+        observers = [
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { cleanUp() }
+            },
+            // Resolution or arrangement changed: cover the screen again.
+            NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
+                                                   queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    if let w = window, let s = w.screen { w.setFrame(s.frame, display: true) }
+                }
+            },
+        ]
+        NSApp.activate()
         w.makeKeyAndOrderFront(nil)
-        w.toggleFullScreen(nil)
     }
 
     static func close() {
-        guard let w = window else { return }
-        if w.styleMask.contains(.fullScreen) {
-            // Leave full screen first so the window's Space animates away instead of leaving a black Space.
-            exitObserver = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: w, queue: .main) { _ in
-                MainActor.assumeIsolated {
-                    if let o = exitObserver { NotificationCenter.default.removeObserver(o) }
-                    exitObserver = nil
-                    window?.close()
-                }
-            }
-            w.toggleFullScreen(nil)
-        } else {
-            w.close()
-        }
+        window?.close()
+    }
+
+    private static func cleanUp() {
+        NSCursor.setHiddenUntilMouseMoves(false)
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        window = nil
     }
 }
 
