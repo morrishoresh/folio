@@ -19,7 +19,7 @@ Picture viewer that builds albums from folders, reads Picasa metadata, and runs 
 
 - Grid: arrow keys move, Return/Space or double-click opens a photo. I (or the Info button) shows the selected photo's info in the inspector.
 - Viewer: ←/→ previous/next, Esc/Return back to grid, I info panel, F face names.
-- Thumbnail strip: a floating HUD panel over the bottom of the photo, styled after AppSwitcher's ⌘⇥ panel. It slides in when the pointer nears the bottom edge and out 1.5 s after it leaves; T (or the toolbar button) brings it in and keeps it until T is pressed again. The selection follows the pointer: that thumbnail is enlarged on a highlight with its name (and caption) underneath; clicking opens it. Resting the pointer near either end scrolls the strip, faster nearer the edge. The open photo is outlined.
+- Thumbnail strip: a floating HUD panel over the bottom of the photo, styled after AppSwitcher's ⌘⇥ panel. It slides in when the pointer nears the bottom edge and out 0.5 s after it leaves; T (or the toolbar button) brings it in and keeps it until T is pressed again. The selection follows the pointer: that thumbnail is enlarged on a highlight with its name (and caption) underneath; clicking opens it. Resting the pointer near either end scrolls the strip, faster nearer the edge. The open photo is outlined.
 - Zoom and pan:
   - Keyboard: + / − zoom, 0 fit to window, 1 actual size (also ⌘+, ⌘−, ⌘0, ⌘1 in the View menu); arrow keys pan while zoomed in.
   - Trackpad: pinch (or ⌘/⌥ + two-finger scroll) to zoom, snapping back to fit when near it; two-finger scroll to pan; two-finger double-tap toggles fit / 100%.

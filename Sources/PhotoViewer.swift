@@ -32,9 +32,12 @@ struct PhotoViewer: View {
             ZStack(alignment: .bottom) {
                 PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
                 SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
-                if stripShown && photos.count > 1 {
+                if photos.count > 1 {
+                    // Always present, so showing and hiding are both a slide and fade (not an insertion/removal).
                     Filmstrip(photos: photos, current: $current)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .offset(y: stripShown ? 0 : Filmstrip.height)
+                        .opacity(stripShown ? 1 : 0)
+                        .allowsHitTesting(stripShown)
                 }
             }
             .animation(.easeInOut(duration: 0.25), value: stripShown)
@@ -117,7 +120,7 @@ struct PhotoViewer: View {
     private func scheduleStripHide() {
         guard stripShown, !stripPinned, hideStrip == nil else { return }
         hideStrip = Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(0.5))
             guard !Task.isCancelled else { return }
             stripShown = false
             hideStrip = nil
@@ -329,7 +332,8 @@ private struct Filmstrip: View {
         }
         .padding(.vertical, Self.margin)
         .frame(maxWidth: contentWidth)
-        .background(HUDMaterial(cornerRadius: Self.cornerRadius))
+        // SwiftUI material rather than an AppKit visual-effect view, so it animates with the panel.
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Self.cornerRadius))
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
         .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
         .environment(\.colorScheme, .dark)
@@ -472,26 +476,6 @@ private struct EnclosingScrollViewFinder: NSViewRepresentable {
     }
 }
 
-/// AppSwitcher's panel background: the HUD material, blurring the photo behind it,
-/// at `opacity` so more of the photo shows through.
-private struct HUDMaterial: NSViewRepresentable {
-    let cornerRadius: CGFloat
-    var opacity: CGFloat = 0.55
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = .hudWindow
-        v.blendingMode = .withinWindow
-        v.state = .active
-        v.alphaValue = opacity
-        v.wantsLayer = true
-        v.layer?.cornerRadius = cornerRadius
-        v.layer?.masksToBounds = true
-        return v
-    }
-
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
-}
 
 struct InfoPanel: View {
     let photo: Photo
