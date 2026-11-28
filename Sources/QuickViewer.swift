@@ -9,6 +9,7 @@ enum QuickViewer {
     static func open(_ urls: [URL]) {
         let files = urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }
         guard !files.isEmpty else { return }
+        Backdrop.install()
         NSApp.activate()
         // Opening the photo a viewer already shows brings that viewer forward.
         if files.count == 1, let w = windows.first(where: { $0.model.current?.path == files[0].path }) {
@@ -18,11 +19,94 @@ enum QuickViewer {
         let w = QuickViewerWindow(opened: files)
         if let last = windows.last { w.setFrameTopLeftPoint(last.cascadeTopLeft(from: NSPoint(x: last.frame.minX, y: last.frame.maxY))) }
         windows.append(w)
-        w.makeKeyAndOrderFront(nil)
+        Task { await w.present() }
     }
 
     fileprivate static func closed(_ w: QuickViewerWindow) {
         windows.removeAll { $0 === w }
+    }
+}
+
+/// Darkens the desktop and other windows on every screen while a viewer is the key window, as if seen
+/// through a sheet of tinted glass: a gray tint, unblurred, with a faint reflection across it.
+/// Click-through, so clicking another window or the desktop switches to it (and the backdrop fades out).
+@MainActor
+private enum Backdrop {
+    /// Opacity of the black tint.
+    static let darkness: CGFloat = 0.3
+    private static var windows: [NSWindow] = []
+    private static var installed = false
+    private static var pending = false
+
+    static func install() {
+        guard !installed else { return }
+        installed = true
+        let names: [Notification.Name] = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                                          NSApplication.didResignActiveNotification, NSApplication.didChangeScreenParametersNotification]
+        for name in names {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { scheduleUpdate() }
+            }
+        }
+    }
+
+    /// Coalesced, so moving key status between two viewers does not flash the backdrop out and in.
+    private static func scheduleUpdate() {
+        guard !pending else { return }
+        pending = true
+        DispatchQueue.main.async {
+            pending = false
+            update()
+        }
+    }
+
+    private static func update() {
+        guard NSApp.isActive, let viewer = NSApp.keyWindow as? QuickViewerWindow, viewer.isVisible,
+              !viewer.styleMask.contains(.fullScreen) else {
+            fade(to: 0)
+            return
+        }
+        let screens = NSScreen.screens
+        while windows.count < screens.count { windows.append(makeWindow()) }
+        for (w, screen) in zip(windows, screens) {
+            w.setFrame(screen.frame, display: false)
+            w.order(.below, relativeTo: viewer.windowNumber)
+        }
+        for w in windows.dropFirst(screens.count) { w.orderOut(nil) }
+        fade(to: 1)
+    }
+
+    private static func fade(to alpha: CGFloat) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            for w in windows { w.animator().alphaValue = alpha }
+        }
+    }
+
+    private static func makeWindow() -> NSWindow {
+        let w = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.isOpaque = false
+        w.hasShadow = false
+        w.backgroundColor = .clear
+        let glass = NSView()
+        glass.wantsLayer = true
+        glass.layer?.backgroundColor = NSColor.black.withAlphaComponent(darkness).cgColor
+        // Reflection: a soft diagonal sheen, brightest at the top left, plus a fainter band lower down.
+        let sheen = CAGradientLayer()
+        sheen.startPoint = CGPoint(x: 0, y: 1)
+        sheen.endPoint = CGPoint(x: 1, y: 0)
+        sheen.colors = [0.07, 0.02, 0, 0, 0.035, 0].map { NSColor.white.withAlphaComponent($0).cgColor }
+        sheen.locations = [0, 0.3, 0.45, 0.6, 0.72, 0.85]
+        sheen.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        glass.layer?.addSublayer(sheen)
+        w.contentView = glass
+        sheen.frame = glass.bounds
+        w.ignoresMouseEvents = true
+        w.isExcludedFromWindowsMenu = true
+        w.alphaValue = 0
+        w.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+        return w
     }
 }
 
@@ -51,7 +135,8 @@ final class QuickViewerModel {
     }
 }
 
-/// Window with no visible title bar, like CameraPeek's; the window buttons fade in and out with the control panel.
+/// Window without a title bar, so its corners are square. The window buttons are in the control panel,
+/// which also moves the window when dragged.
 final class QuickViewerWindow: NSWindow {
     let model: QuickViewerModel
     private static let minimum = NSSize(width: 560, height: 360)
@@ -59,10 +144,10 @@ final class QuickViewerWindow: NSWindow {
     init(opened: [URL]) {
         let first = FolderPhotos.photo(opened[0], picasa: Picasa.load(folder: opened[0].deletingLastPathComponent()))
         model = QuickViewerModel(photo: first)
-        super.init(contentRect: Self.initialFrame(for: first), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        super.init(contentRect: Self.initialFrame(for: first), styleMask: [.borderless, .closable, .miniaturizable, .resizable],
                    backing: .buffered, defer: false)
-        titlebarAppearsTransparent = true
-        titleVisibility = .hidden
+        hasShadow = true
+        collectionBehavior = [.fullScreenPrimary]
         isReleasedWhenClosed = false
         tabbingMode = .disallowed
         backgroundColor = .black
@@ -71,18 +156,56 @@ final class QuickViewerWindow: NSWindow {
 
         let host = NSHostingView(rootView: QuickViewerView(
             model: model,
-            close: { [weak self] in self?.performClose(nil) },
-            showChrome: { [weak self] in self?.setWindowButtonsVisible($0) },
-            photoChanged: { [weak self] in self?.title = $0.name }
+            window: WindowActions(close: { [weak self] in self?.performClose(nil) },
+                                  minimize: { [weak self] in self?.performMiniaturize(nil) },
+                                  toggleFullScreen: { [weak self] in self?.toggleFullScreen(nil) }),
+            photoChanged: { [weak self] in self?.photoChanged($0) }
         ))
         // The window's size is the user's, not the content's.
         host.sizingOptions = []
         contentView = host
         initialFirstResponder = host
-        setWindowButtonsVisible(false, animated: false)
+
+        sizedFor = first.url
+        NotificationCenter.default.addObserver(self, selector: #selector(didEndLiveResize),
+                                               name: NSWindow.didEndLiveResizeNotification, object: self)
 
         let model = model
         Task { model.setPhotos(await FolderPhotos.load(opened)) }
+    }
+
+    // Borderless windows cannot become key, and have no buttons for ⌘W and ⌘M to press.
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override func performClose(_ sender: Any?) { close() }
+    override func performMiniaturize(_ sender: Any?) { miniaturize(sender) }
+
+    /// The photo the window is sized for.
+    private var sizedFor: URL?
+    /// The user's resizing, relative to the size `fittedSize` gives.
+    private var sizeFactor: CGFloat = 1
+
+    private func photoChanged(_ photo: Photo) {
+        title = photo.name
+        guard photo.url != sizedFor else { return }
+        sizedFor = photo.url
+        guard isVisible, !styleMask.contains(.fullScreen) else { return }
+        // Same center, new size, kept on the screen.
+        let size = Self.fittedSize(for: photo, on: screen, factor: sizeFactor)
+        let target = constrainFrameRect(NSRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
+                                               width: size.width, height: size.height), to: screen)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.25
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animator().setFrame(target, display: true)
+        }
+    }
+
+    /// Resizing by hand sets how much larger or smaller than the default every photo is shown.
+    @objc private func didEndLiveResize() {
+        guard let photo = model.photos.first(where: { $0.url == sizedFor }) else { return }
+        let base = Self.fittedSize(for: photo, on: screen, factor: 1)
+        sizeFactor = max(frame.width / base.width, frame.height / base.height)
     }
 
     override func close() {
@@ -90,22 +213,40 @@ final class QuickViewerWindow: NSWindow {
         QuickViewer.closed(self)
     }
 
-    private func setWindowButtonsVisible(_ visible: Bool, animated: Bool = true) {
-        guard let buttons = standardWindowButton(.closeButton)?.superview else { return }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = animated ? 0.25 : 0
-            buttons.animator().alphaValue = visible ? 1 : 0
-        }
+    /// Shows the window once the photo is decoded, growing from 92% while fading in.
+    func present() async {
+        let p = model.photos[0]
+        _ = await ImageLoader.shared.image(p.url, maxPixel: PhotoCanvas.screenPixels, rotation: p.rotation)
+        let target = frame
+        alphaValue = 0
+        setFrame(target.insetBy(dx: target.width * 0.04, dy: target.height * 0.04), display: false)
+        makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.28
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().setFrame(target, display: true)
+            animator().alphaValue = 1
+        }, completionHandler: nil)
     }
 
     /// The photo at up to 75% of the screen, centered, never smaller than the minimum size.
     private static func initialFrame(for photo: Photo) -> NSRect {
-        let screen = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let screen = NSApp.keyWindow?.screen ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = fittedSize(for: photo, on: screen, factor: 1)
+        return NSRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// The photo's shape at up to 75% of the screen, whatever its pixel size, times `factor`,
+    /// within the screen and never smaller than the minimum size.
+    private static func fittedSize(for photo: Photo, on screen: NSScreen?, factor: CGFloat) -> NSSize {
+        let visible = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         var size = photo.displaySize
         if size.width < 1 || size.height < 1 { size = CGSize(width: 4, height: 3) }
-        let scale = min(screen.width * 0.75 / size.width, screen.height * 0.75 / size.height, 1)
-        let w = max(minimum.width, (size.width * scale).rounded()), h = max(minimum.height, (size.height * scale).rounded())
-        return NSRect(x: screen.midX - w / 2, y: screen.midY - h / 2, width: w, height: h)
+        var scale = min(visible.width * 0.75 / size.width, visible.height * 0.75 / size.height) * factor
+        scale = min(scale, visible.width / size.width, visible.height / size.height)
+        return NSSize(width: max(minimum.width, (size.width * scale).rounded()),
+                      height: max(minimum.height, (size.height * scale).rounded()))
     }
 }
 
@@ -150,11 +291,15 @@ enum FolderPhotos {
     }
 }
 
+struct WindowActions {
+    let close: () -> Void
+    let minimize: () -> Void
+    let toggleFullScreen: () -> Void
+}
+
 struct QuickViewerView: View {
     @Bindable var model: QuickViewerModel
-    let close: () -> Void
-    /// Shows or hides the window buttons, together with the control panel.
-    let showChrome: (Bool) -> Void
+    let window: WindowActions
     let photoChanged: (Photo) -> Void
 
     @AppStorage("quickViewerShowsInfo") private var showInfo = false
@@ -171,15 +316,12 @@ struct QuickViewerView: View {
 
     var body: some View {
         let _ = zoom.navigate = { [model] in model.step($0) }
-        // The panels stay below the title bar (its top safe-area inset): clicks there go to the title bar.
+        let _ = zoom.windowDragZone = ZoomController.topRevealZone
         ZStack {
             PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
-                .ignoresSafeArea()
             SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
-                .ignoresSafeArea()
             if showInfo {
                 InfoOverlay(photo: photo, top: ControlPanel.height + 8)
-                    .ignoresSafeArea(edges: .bottom)
             }
             if photos.count > 1 {
                 // Always present, so showing and hiding are both a slide and fade (not an insertion/removal).
@@ -188,9 +330,8 @@ struct QuickViewerView: View {
                     .opacity(strip.shown ? 1 : 0)
                     .allowsHitTesting(strip.shown)
                     .frame(maxHeight: .infinity, alignment: .bottom)
-                    .ignoresSafeArea()
             }
-            ControlPanel(photo: photo, position: "\(index + 1) of \(photos.count)", zoom: zoom,
+            ControlPanel(window: window, photo: photo, position: "\(index + 1) of \(photos.count)", zoom: zoom,
                          canGoBack: index > 0, canGoForward: index < photos.count - 1,
                          stripPinned: strip.isPinned, toggleStrip: { strip.toggle() }, showInfo: $showInfo, showFaces: $showFaces)
                 .offset(y: controls.shown ? 0 : -2 * ControlPanel.height)
@@ -198,12 +339,12 @@ struct QuickViewerView: View {
                 .allowsHitTesting(controls.shown)
                 .frame(maxHeight: .infinity, alignment: .top)
         }
+        .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.25), value: strip.shown)
         .animation(.easeInOut(duration: 0.25), value: controls.shown)
         .animation(.easeInOut(duration: 0.25), value: showInfo)
         .onChange(of: zoom.pointerNearBottom) { _, near in strip.pointerNear(near) }
         .onChange(of: zoom.pointerNearTop) { _, near in controls.pointerNear(near) }
-        .onChange(of: controls.shown) { _, shown in showChrome(shown) }
         .onChange(of: model.current, initial: true) { photoChanged(photo) }
         .task {
             // Show the controls briefly on opening, so they can be found.
@@ -222,7 +363,7 @@ struct QuickViewerView: View {
         .onKeyPress(.upArrow) { zoom.isZoomed ? pan(0, -0.15) : .ignored }
         .onKeyPress(.downArrow) { zoom.isZoomed ? pan(0, 0.15) : .ignored }
         .onKeyPress(.escape) {
-            if zoom.isZoomed { zoom.fit() } else { close() }
+            if zoom.isZoomed { zoom.fit() } else { window.close() }
             return .handled
         }
         .onKeyPress(characters: .init(charactersIn: "iIfFtTcC+=-01")) { press in
@@ -258,6 +399,7 @@ struct QuickViewerView: View {
 
 /// The quick viewer's controls, in a HUD panel over the top of the photo styled like the thumbnail strip.
 private struct ControlPanel: View {
+    let window: WindowActions
     let photo: Photo
     let position: String
     let zoom: ZoomController
@@ -268,12 +410,14 @@ private struct ControlPanel: View {
     @Binding var showInfo: Bool
     @Binding var showFaces: Bool
 
-    static let margin: CGFloat = 4
-    /// Panel plus its gap to the title bar.
+    static let margin: CGFloat = 10
+    /// Panel plus its gap to the top edge.
     static let height: CGFloat = 44 + margin
 
     var body: some View {
         HStack(spacing: 2) {
+            WindowButtons(actions: window)
+            separator
             HUDButton(symbol: "chevron.left", help: "Previous photo (←)") { zoom.go(-1) }.disabled(!canGoBack)
             HUDButton(symbol: "chevron.right", help: "Next photo (→)") { zoom.go(1) }.disabled(!canGoForward)
             separator
@@ -304,6 +448,7 @@ private struct ControlPanel: View {
         .padding(.horizontal, 8)
         .frame(height: 44)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(WindowDragArea())
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
         .environment(\.colorScheme, .dark)
@@ -313,6 +458,52 @@ private struct ControlPanel: View {
 
     private var separator: some View {
         Divider().frame(height: 22).padding(.horizontal, 4)
+    }
+}
+
+/// Close, minimize and full screen, drawn like the standard window buttons (symbols appear on hover).
+private struct WindowButtons: View {
+    let actions: WindowActions
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            light(Color(red: 1, green: 0.37, blue: 0.34), "xmark", "Close (⌘W)", actions.close)
+            light(Color(red: 1, green: 0.74, blue: 0.18), "minus", "Minimize (⌘M)", actions.minimize)
+            light(Color(red: 0.16, green: 0.79, blue: 0.25), "arrow.up.left.and.arrow.down.right", "Full screen (⌃⌘F)",
+                  actions.toggleFullScreen)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 30)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+
+    private func light(_ color: Color, _ symbol: String, _ help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Circle()
+                .fill(color)
+                .frame(width: 12, height: 12)
+                .overlay {
+                    if hovering {
+                        Image(systemName: symbol).font(.system(size: 7, weight: .bold)).foregroundStyle(.black.opacity(0.6))
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+/// Moves the window when dragged; placed behind the control panel's buttons.
+private struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ v: DragView, context: Context) {}
+
+    final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
     }
 }
 

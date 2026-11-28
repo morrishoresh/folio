@@ -20,6 +20,8 @@ final class ZoomController {
     private(set) var pointerNearTop = false
     /// Covers the quick viewer's title bar and the control panel below it.
     static let topRevealZone: CGFloat = 100
+    /// Dragging within this distance of the top edge moves the window instead of panning or swiping (0: off).
+    @ObservationIgnored var windowDragZone: CGFloat = 0
 
     /// The pointer is near the left (-1) or right (1) edge, in the middle band of the photo; 0 otherwise.
     private(set) var hoverSide = 0
@@ -69,6 +71,30 @@ extension FocusedValues {
 }
 
 /// The photo in a zoomable, pannable AppKit scroll view.
+/// Zoom commands in the View menu, active while a photo is open.
+struct ViewerCommands: Commands {
+    @FocusedValue(\.viewerZoom) private var zoom
+
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Divider()
+            Button("Zoom In") { zoom?.zoomIn() }
+                .keyboardShortcut("+")
+                .disabled(zoom == nil)
+            Button("Zoom Out") { zoom?.zoomOut() }
+                .keyboardShortcut("-")
+                .disabled(zoom == nil)
+            Button("Zoom to Fit") { zoom?.fit() }
+                .keyboardShortcut("0")
+                .disabled(zoom == nil)
+            Button("Actual Size") { zoom?.actualSize() }
+                .keyboardShortcut("1")
+                .disabled(zoom == nil)
+            Divider()
+        }
+    }
+}
+
 struct ZoomableImage: NSViewRepresentable {
     let photoID: URL
     let image: CGImage?
@@ -277,9 +303,17 @@ final class ZoomScrollView: NSScrollView {
         return min(box.width / doc.width, box.height / doc.height)
     }
 
+    /// NSScrollView throws when the minimum would exceed the maximum, even for a moment, so the limit that
+    /// keeps them ordered is set first (a small image fits at a magnification above the previous maximum).
     private func updateLimits() {
-        minMagnification = fitMagnification
-        maxMagnification = max(fitMagnification * 2, 8)
+        let low = fitMagnification, high = max(low * 2, 8)
+        if low > maxMagnification {
+            maxMagnification = high
+            minMagnification = low
+        } else {
+            minMagnification = low
+            maxMagnification = high
+        }
     }
 
     override func layout() {
@@ -575,6 +609,13 @@ private final class ImageCanvas: NSView {
         if event.clickCount == 2 {
             scrollView?.toggleZoom(at: convert(event.locationInWindow, from: nil))
             return
+        }
+        if let sv = scrollView, let zone = sv.controller?.windowDragZone, zone > 0 {
+            let p = sv.convert(event.locationInWindow, from: nil)
+            if (sv.isFlipped ? p.y : sv.bounds.height - p.y) < zone {
+                window?.performDrag(with: event)
+                return
+            }
         }
         guard let clip = superview as? NSClipView else { return }
         finishPendingSlide()

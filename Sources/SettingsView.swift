@@ -57,13 +57,13 @@ private struct FinderSettings: View {
                     Text(handler.map { FileManager.default.displayName(atPath: $0.path) } ?? "—")
                 }
                 HStack {
-                    Button("Use Folio") { change(to: Bundle.main.bundleURL) }
-                        .disabled(busy || DefaultViewer.isFolio(handler))
+                    Button("Use Folio Viewer") { change(to: DefaultViewer.viewer) }
+                        .disabled(busy || DefaultViewer.isViewer(handler))
                     Button("Use Preview") { if let p = DefaultViewer.preview { change(to: p) } }
                         .disabled(busy || DefaultViewer.preview == nil || handler == DefaultViewer.preview)
                 }
             } footer: {
-                Text("For JPEG, PNG, HEIC, TIFF, GIF, WebP, RAW and the other formats Folio reads. A photo opened from Finder shows in its own window, with the other photos in its folder in the thumbnail strip; opening several photos at once shows only those.")
+                Text("For JPEG, PNG, HEIC, TIFF, GIF, WebP, RAW and the other formats Folio reads. Folio Viewer is a separate app inside Folio: a photo opened from Finder shows in its own window, with the other photos in its folder in the thumbnail strip, without opening or changing Folio.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

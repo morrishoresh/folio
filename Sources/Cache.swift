@@ -48,6 +48,8 @@ enum ScanCache {
 /// Grid thumbnails on disk, keyed by path, file stamps and Picasa rotation.
 enum ThumbnailCache {
     static let pixelSize = 512
+    /// Off in Folio Viewer, which leaves Folio's cache alone.
+    nonisolated(unsafe) static var isEnabled = true
     static let directory = AppFolders.cache.appendingPathComponent("thumbnails", isDirectory: true)
 
     static func file(for p: Photo) -> URL {

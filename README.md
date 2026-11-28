@@ -35,13 +35,13 @@ Picture viewer that builds albums from folders, reads Picasa metadata, and runs 
 
 ## Opening photos from Finder
 
-- Settings > Finder > **Use Folio** makes Folio open JPEG, PNG, HEIC, TIFF, GIF, WebP, RAW and the other formats it reads (**Use Preview** switches back). Folio is also listed under Open With for any image.
-- A photo opened from Finder (or dropped on the Dock icon) shows in its own window, without the library window: no visible title bar, the photo fills the window. The thumbnail strip holds the other photos in its folder, sorted by name; opening several photos at once shows only those. Opening a photo a viewer already shows brings that viewer forward.
+- Photos from Finder open in **Folio Viewer**, a separate app inside Folio.app (`Contents/Helpers`). It has its own process, Dock icon, settings and memory cache, and writes nothing to Folio's cache, so viewing a photo never opens or changes Folio and the other way round. It quits when its last window closes.
+- Settings > Finder > **Use Folio Viewer** makes it open JPEG, PNG, HEIC, TIFF, GIF, WebP, RAW and the other formats Folio reads (**Use Preview** switches back). It is also listed under Open With for any image.
+- A photo opened from Finder (or dropped on Folio Viewer's Dock icon) shows in its own window: no title bar and square corners, the photo fills the window. The window takes each photo's shape (fitted to 75% of the screen, small photos enlarged), resizing around its center when switching photos; resizing it by hand makes every photo that much larger or smaller. It opens growing slightly and fading in. While it is the active window, the desktop and other windows are darkened, as if behind tinted glass (click-through: clicking them switches to them). The thumbnail strip holds the other photos in its folder, sorted by name; opening several photos at once shows only those. Opening a photo a viewer already shows brings that viewer forward.
 - Zoom, pan, swipe, side arrows and the thumbnail strip work as in the main viewer.
-- Control panel: a HUD panel at the top (previous/next, zoom, name and position, thumbnails, face names, info, Show in Finder). It shows briefly on opening, slides in when the pointer nears the top edge and out 0.5 s after it leaves, together with the window buttons; C keeps it shown until C is pressed again.
+- Control panel: a HUD panel at the top (close/minimize/full screen, previous/next, zoom, name and position, thumbnails, face names, info, Show in Finder). It shows briefly on opening, slides in when the pointer nears the top edge and out 0.5 s after it leaves; C keeps it shown until C is pressed again. Dragging its background, or the top 100 pt of the photo, moves the window.
 - I (or the info button) shows the info panel as a translucent layer over the right side of the photo.
 - Esc closes the window (or fits the photo first, when zoomed in).
-- Window > Library (⌘L), or clicking the Dock icon, opens the library window.
 
 ## Slideshow
 
@@ -88,7 +88,7 @@ All in `~/Library/Application Support/Folio/`; nothing is written to album folde
 ## Build
 
 ```sh
-./build.sh            # builds build/Folio.app
+./build.sh            # builds build/Folio.app, with Folio Viewer inside
 ./build.sh install    # also copies it to /Applications
 ```
 

@@ -29,7 +29,9 @@ final class ImageLoader: @unchecked Sendable {
 
     /// Grid thumbnail. Sizes up to ThumbnailCache.pixelSize come from (and go to) the disk cache.
     func thumbnail(_ p: Photo, maxPixel: Int) async -> CGImage? {
-        guard maxPixel <= ThumbnailCache.pixelSize else { return await image(p.url, maxPixel: maxPixel, rotation: p.rotation) }
+        guard maxPixel <= ThumbnailCache.pixelSize, ThumbnailCache.isEnabled else {
+            return await image(p.url, maxPixel: maxPixel, rotation: p.rotation)
+        }
         let k = key(p.url, ThumbnailCache.pixelSize, p.rotation)
         if let hit = cache.object(forKey: k) { return hit }
         let file = ThumbnailCache.file(for: p)

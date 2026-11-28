@@ -18,6 +18,17 @@ xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" Tools/Ico
 build/icon-renderer build/AppIcon.iconset
 iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
+# Folio Viewer: opens photos from Finder, as a separate app so it never affects Folio.
+# Shares every source file except Folio's entry point.
+VIEWER="$APP/Contents/Helpers/Folio Viewer.app"
+mkdir -p "$VIEWER/Contents/MacOS" "$VIEWER/Contents/Resources"
+cp "$APP/Contents/Resources/AppIcon.icns" "$VIEWER/Contents/Resources/"
+SHARED=()
+for f in Sources/*.swift; do [[ "$f" == Sources/FolioApp.swift ]] || SHARED+=("$f"); done
+xcrun swiftc "${SWIFT_FLAGS[@]}" "${SHARED[@]}" Viewer/*.swift -o "$VIEWER/Contents/MacOS/FolioViewer"
+cp Viewer/Info.plist "$VIEWER/Contents/Info.plist"
+codesign --force --sign - "$VIEWER"
+
 xcrun swiftc "${SWIFT_FLAGS[@]}" Sources/*.swift -o "$APP/Contents/MacOS/Folio"
 cp Info.plist "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"
@@ -25,7 +36,10 @@ echo "Built $APP"
 
 if [[ "${1:-}" == "install" ]]; then
     pkill -x Folio || true
+    pkill -x FolioViewer || true
     rm -rf /Applications/Folio.app
     cp -R "$APP" /Applications/
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \
+        "/Applications/Folio.app/Contents/Helpers/Folio Viewer.app"
     echo "Installed /Applications/Folio.app"
 fi
