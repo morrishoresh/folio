@@ -19,6 +19,15 @@ Picture viewer that builds albums from folders, reads Picasa metadata, and runs 
 
 - Grid: arrow keys move, Return/Space or double-click opens a photo. I (or the Info button) shows the selected photo's info in the inspector.
 - Viewer: ←/→ previous/next, Esc/Return back to grid, I info panel, F face names.
+- Thumbnail strip: a floating HUD panel over the bottom of the photo, styled after AppSwitcher's ⌘⇥ panel. It slides in when the pointer nears the bottom edge and out 1.5 s after it leaves; T (or the toolbar button) brings it in and keeps it until T is pressed again. The selection follows the pointer: that thumbnail is enlarged on a highlight with its name (and caption) underneath; clicking opens it. Resting the pointer near either end scrolls the strip, faster nearer the edge. The open photo is outlined.
+- Zoom and pan:
+  - Keyboard: + / − zoom, 0 fit to window, 1 actual size (also ⌘+, ⌘−, ⌘0, ⌘1 in the View menu); arrow keys pan while zoomed in.
+  - Trackpad: pinch (or ⌘/⌥ + two-finger scroll) to zoom, snapping back to fit when near it; two-finger scroll to pan; two-finger double-tap toggles fit / 100%.
+  - While fitted to the window, dragging the photo left or right moves it with the neighboring photo sliding in beside it; past 15% of the view it opens that photo, shorter drags spring back.
+- Arrows: hovering near the left or right edge (middle of the height) shows a previous/next button on a translucent circle.
+- Moving to the next or previous photo (drag, arrows, ←/→, toolbar) slides the neighbor in; jumping further (thumbnail strip) crossfades.
+  - Mouse: scroll wheel zooms at the pointer (⇧ + wheel pans), drag to pan, double-click toggles fit / 100%. A Magic Mouse scrolls like a trackpad: it pans, and zooms with ⌘ or ⌥.
+  - The full-resolution image is loaded once the zoom needs more pixels than the screen-sized one.
 - Info panel: name, folder, rating, caption, tags, people, plus camera (model, lens, software), exposure (focal length, aperture, shutter, ISO, exposure compensation, mode, metering, flash, white balance), file (date taken, dimensions, size, format, color profile) and GPS location with Open in Maps.
 - Select several albums and folders in the sidebar (⌘-click, ⇧-click) to browse their photos together, without duplicates.
 - Search matches name, caption, tags, people and Picasa album names. Scope: **Selected Folders** or **All Albums** (scope bar under the search field, or the picker at the top of the Filters panel).

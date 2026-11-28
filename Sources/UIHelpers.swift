@@ -38,3 +38,12 @@ struct ListField: View {
             }
     }
 }
+
+/// Separates toolbar items into their own glass groups on macOS 26 and later (where adjacent items share one).
+struct ToolbarGap: ToolbarContent {
+    var body: some ToolbarContent {
+        if #available(macOS 26, *) {
+            ToolbarSpacer(.fixed)
+        }
+    }
+}

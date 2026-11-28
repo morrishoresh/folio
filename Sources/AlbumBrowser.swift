@@ -143,30 +143,46 @@ struct AlbumBrowser: View {
             }
             .inspectorColumnWidth(min: 260, ideal: 320)
         }
+        // Separate glass groups (macOS 26+): folder settings, thumbnail size, slideshow, more, and each inspector pane.
         .toolbar {
             ToolbarItemGroup {
                 Toggle(isOn: $withSubfolders) { Label("Include Subfolders", systemImage: "square.stack.3d.down.right") }
                     .help(withSubfolders ? "Showing photos in subfolders too" : "Showing only photos directly in the selected folders")
-                if viewing == nil {
-                    Slider(value: $thumbSize, in: 80...400).frame(width: 100).help("Thumbnail size")
-                }
-                Button { startSlideshow(photos, at: selection) } label: { Label("Slideshow", systemImage: "play.fill") }
-                    .disabled(photos.isEmpty)
-                    .help("Slideshow of the shown photos, starting at the selected one")
                 Button { if let a = albums.first { onEdit(a) } } label: { Label("Album Settings", systemImage: "slider.horizontal.3") }
                     .disabled(albums.count != 1)
                     .help(albums.count == 1 ? "Album folders and ignore rules" : "Select folders of a single album")
+            }
+            ToolbarGap()
+            if viewing == nil {
+                ToolbarItem {
+                    Slider(value: $thumbSize, in: 80...400).frame(width: 100).help("Thumbnail size")
+                }
+                ToolbarGap()
+            }
+            ToolbarItem {
+                Button { startSlideshow(photos, at: selection) } label: { Label("Slideshow", systemImage: "play.fill") }
+                    .disabled(photos.isEmpty)
+                    .help("Slideshow of the shown photos, starting at the selected one")
+            }
+            ToolbarGap()
+            ToolbarItem {
                 Menu {
                     Button(albums.count == 1 ? "Rescan Album" : "Rescan \(albums.count) Albums") { albums.forEach(library.rescan) }
                     Divider()
                     Button("Convert Picasa Metadata in Selection…") { showConvert = true }
                         .disabled(selected.isEmpty)
                 } label: { Label("More", systemImage: "ellipsis.circle") }
-                if viewing == nil {
+            }
+            if viewing == nil {
+                ToolbarGap()
+                ToolbarItem {
                     // The photo viewer has its own info panel.
                     Toggle(isOn: paneBinding(.info)) { Label("Info", systemImage: "info.circle") }
                         .help("Info for the selected photo (I)")
                 }
+            }
+            ToolbarGap()
+            ToolbarItem {
                 // Highlighted while the panel is open; the filled icon means a search or filter is active.
                 Toggle(isOn: paneBinding(.filters)) {
                     Label("Filters", systemImage: isSearching ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")

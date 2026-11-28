@@ -8,17 +8,37 @@ struct PhotoViewer: View {
 
     @AppStorage("viewerShowsInfo") private var showInfo = true
     @AppStorage("viewerShowsFaces") private var showFaces = false
+    @State private var zoom = ZoomController()
+    /// The thumbnail strip slides in when the pointer nears the bottom edge and out after it leaves,
+    /// unless brought in with T (pinned) until T is pressed again.
+    @State private var stripShown = false
+    @State private var stripPinned = false
+    @State private var hideStrip: Task<Void, Never>?
     @FocusState private var focused: Bool
 
     private var index: Int { photos.firstIndex { $0.url == current } ?? 0 }
     private var photo: Photo { photos[index] }
 
     var body: some View {
+        // Refreshed on every update, so swiping uses the current photo list (not observed, so no update loop).
+        // `current` is read when called (it is a binding), so held-down arrow keys keep advancing.
+        let _ = zoom.navigate = { [photos, _current] delta in
+            guard let i = photos.firstIndex(where: { $0.url == _current.wrappedValue }), photos.indices.contains(i + delta)
+            else { return false }
+            _current.wrappedValue = photos[i + delta].url
+            return true
+        }
         HStack(spacing: 0) {
-            LargeImage(photo: photo, showFaces: showFaces)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black)
-                .onTapGesture(count: 2) { current = nil }
+            ZStack(alignment: .bottom) {
+                PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
+                SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
+                if stripShown && photos.count > 1 {
+                    Filmstrip(photos: photos, current: $current)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: stripShown)
+            .onChange(of: zoom.pointerNearBottom) { _, near in near ? revealStrip() : scheduleStripHide() }
             if showInfo {
                 Divider()
                 InfoPanel(photo: photo).frame(width: 320)
@@ -27,13 +47,26 @@ struct PhotoViewer: View {
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
+        .focusedSceneValue(\.viewerZoom, zoom)
         .onAppear { focused = true }
-        .onKeyPress(.leftArrow) { go(-1) }
-        .onKeyPress(.rightArrow) { go(1) }
+        // Arrows pan while zoomed in, and change photo otherwise.
+        .onKeyPress(.leftArrow) { zoom.isZoomed ? pan(-0.15, 0) : go(-1) }
+        .onKeyPress(.rightArrow) { zoom.isZoomed ? pan(0.15, 0) : go(1) }
+        .onKeyPress(.upArrow) { zoom.isZoomed ? pan(0, -0.15) : .ignored }
+        .onKeyPress(.downArrow) { zoom.isZoomed ? pan(0, 0.15) : .ignored }
         .onKeyPress(.escape) { current = nil; return .handled }
         .onKeyPress(.return) { current = nil; return .handled }
-        .onKeyPress(characters: .init(charactersIn: "iIfF")) { press in
-            if press.characters.lowercased() == "i" { showInfo.toggle() } else { showFaces.toggle() }
+        .onKeyPress(characters: .init(charactersIn: "iIfFtT+=-01")) { press in
+            switch press.characters.lowercased() {
+            case "i": showInfo.toggle()
+            case "f": showFaces.toggle()
+            case "t": toggleStrip()
+            case "+", "=": zoom.zoomIn()
+            case "-": zoom.zoomOut()
+            case "0": zoom.fit()
+            case "1": zoom.actualSize()
+            default: return .ignored
+            }
             return .handled
         }
         .toolbar {
@@ -45,96 +78,419 @@ struct PhotoViewer: View {
                 Button { _ = go(1) } label: { Label("Next", systemImage: "chevron.right") }
                     .disabled(index == photos.count - 1)
             }
+            // Glass groups (macOS 26+): zoom out · size · zoom in together; thumbnails and info each on their own.
+            ToolbarGap()
             ToolbarItemGroup {
+                Button { zoom.zoomOut() } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                    .help("Zoom out (−)")
+                Button { zoom.fit() } label: { Text("\(zoom.percent)%").monospacedDigit().frame(minWidth: 44) }
+                    .help("Fit to window (0); actual size is 1")
+                Button { zoom.zoomIn() } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                    .help("Zoom in (+)")
+            }
+            ToolbarGap()
+            ToolbarItem {
+                Toggle(isOn: Binding(get: { stripShown && stripPinned }, set: { _ in toggleStrip() })) {
+                    Label("Thumbnails", systemImage: "rectangle.bottomthird.inset.filled")
+                }
+                .help("Keep the thumbnails shown (T); otherwise they appear when the pointer nears the bottom")
+            }
+            ToolbarGap()
+            ToolbarItem {
                 Toggle(isOn: $showInfo) { Label("Info", systemImage: "info.circle") }
                     .help("Show info (I)")
             }
+            ToolbarGap()
         }
-        .task(id: index) { preload(index + 1); preload(index - 1) }
     }
 
+    private func neighbor(_ delta: Int) -> Photo? {
+        photos.indices.contains(index + delta) ? photos[index + delta] : nil
+    }
+
+    private func revealStrip() {
+        hideStrip?.cancel()
+        hideStrip = nil
+        if !stripShown { stripShown = true }
+    }
+
+    private func scheduleStripHide() {
+        guard stripShown, !stripPinned, hideStrip == nil else { return }
+        hideStrip = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            stripShown = false
+            hideStrip = nil
+        }
+    }
+
+    /// T: bring the strip in and keep it, or send it away.
+    private func toggleStrip() {
+        hideStrip?.cancel()
+        hideStrip = nil
+        if stripShown {
+            stripShown = false
+            stripPinned = false
+        } else {
+            stripShown = true
+            stripPinned = true
+        }
+    }
+
+    /// Keys and toolbar buttons: the neighbor slides in.
     private func go(_ delta: Int) -> KeyPress.Result {
-        let next = index + delta
-        guard photos.indices.contains(next) else { return .handled }
-        current = photos[next].url
+        if photos.indices.contains(index + delta) { zoom.go(delta) }
         return .handled
     }
 
-    private func preload(_ i: Int) {
-        guard photos.indices.contains(i) else { return }
-        let p = photos[i]
-        Task { _ = await ImageLoader.shared.image(p.url, maxPixel: LargeImage.maxPixel, rotation: p.rotation) }
+    private func pan(_ x: CGFloat, _ y: CGFloat) -> KeyPress.Result {
+        zoom.pan(x: x, y: y)
+        return .handled
+    }
+
+}
+
+/// Round previous/next buttons on a translucent background, shown while the pointer is near that edge.
+private struct SideArrows: View {
+    let hoverSide: Int
+    let canGoBack: Bool
+    let canGoForward: Bool
+    let go: (Int) -> Void
+
+    var body: some View {
+        HStack {
+            if hoverSide == -1 && canGoBack { arrow("chevron.left", -1) }
+            Spacer()
+            if hoverSide == 1 && canGoForward { arrow("chevron.right", 1) }
+        }
+        .padding(.horizontal, 20)
+        .frame(maxHeight: .infinity)
+        .animation(.easeInOut(duration: 0.15), value: hoverSide)
+    }
+
+    private func arrow(_ symbol: String, _ delta: Int) -> some View {
+        Button { go(delta) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(.black.opacity(0.35)))
+                .overlay(Circle().strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(delta < 0 ? "Previous photo (←)" : "Next photo (→)")
+        .transition(.opacity)
     }
 }
 
-private struct LargeImage: View {
+/// Loads the photo progressively (cached thumbnail, screen-sized, then full resolution once zoomed in far enough).
+private struct PhotoCanvas: View {
     let photo: Photo
+    let previous: Photo?
+    let next: Photo?
     let showFaces: Bool
-    @State private var image: CGImage?
+    let zoom: ZoomController
+    /// The image is tagged with its photo, so a new photo never shows the previous one's image.
+    @State private var loaded: (url: URL, image: CGImage)?
     @State private var shownURL: URL?
+    /// Screen-sized images of the neighbors, shown beside the photo while dragging or sliding.
+    @State private var neighborImages: [URL: CGImage] = [:]
 
-    static var maxPixel: Int {
+    static var screenPixels: Int {
         let s = NSScreen.main.map { $0.frame.size.applying(.init(scaleX: $0.backingScaleFactor, y: $0.backingScaleFactor)) }
         return Int(max(s?.width ?? 2560, s?.height ?? 1600))
     }
 
-    var body: some View {
-        GeometryReader { geo in
-            if let image {
-                let fit = fittedRect(CGSize(width: image.width, height: image.height), in: geo.size)
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .frame(width: fit.width, height: fit.height)
-                    .position(x: fit.midX, y: fit.midY)
-                if showFaces {
-                    ForEach(Array(photo.displayFaces.enumerated()), id: \.offset) { _, face in
-                        FaceBox(face: face, fit: fit)
-                    }
-                }
-            }
-        }
-        .task(id: photo.url) {
-            // Show a cached thumbnail at once, then the full-size image.
-            if shownURL != photo.url {
-                image = [512, 384, 256].lazy.compactMap {
-                    ImageLoader.shared.cached(photo.url, maxPixel: $0, rotation: photo.rotation)
-                }.first
-            }
-            if let full = await ImageLoader.shared.image(photo.url, maxPixel: Self.maxPixel, rotation: photo.rotation),
-               !Task.isCancelled {
-                image = full
-                shownURL = photo.url
-            }
-        }
+    /// Full-resolution size as displayed: EXIF orientation 5–8 and odd Picasa rotations swap width and height.
+    private var pixelSize: CGSize {
+        let e = photo.embedded
+        var w = CGFloat(e.pixelWidth), h = CGFloat(e.pixelHeight)
+        if e.orientation >= 5 { swap(&w, &h) }
+        if photo.rotation % 2 == 1 { swap(&w, &h) }
+        return CGSize(width: w, height: h)
     }
 
-    private func fittedRect(_ img: CGSize, in box: CGSize) -> CGRect {
-        guard img.width > 0, img.height > 0 else { return .zero }
-        let s = min(box.width / img.width, box.height / img.height)
-        let w = img.width * s, h = img.height * s
-        return CGRect(x: (box.width - w) / 2, y: (box.height - h) / 2, width: w, height: h)
+    private func neighborImage(_ p: Photo?) -> NeighborImage? {
+        p.map { NeighborImage(id: $0.url, image: neighborImages[$0.url]
+            ?? ImageLoader.shared.cached($0.url, maxPixel: Self.screenPixels, rotation: $0.rotation)) }
+    }
+
+    var body: some View {
+        ZoomableImage(photoID: photo.url, image: loaded?.url == photo.url ? loaded?.image : nil, pixelSize: pixelSize,
+                      faces: showFaces ? photo.displayFaces : [], previous: neighborImage(previous),
+                      next: neighborImage(next), controller: zoom)
+            .task(id: "\(previous?.url.path ?? "")|\(next?.url.path ?? "")") {
+                var images: [URL: CGImage] = [:]
+                for p in [previous, next].compactMap({ $0 }) {
+                    if let img = await ImageLoader.shared.image(p.url, maxPixel: Self.screenPixels, rotation: p.rotation) {
+                        images[p.url] = img
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                neighborImages = images
+            }
+            .task(id: photo.url) {
+                let url = photo.url
+                if shownURL != url, let thumb = [512, 384, 256].lazy.compactMap({
+                    ImageLoader.shared.cached(url, maxPixel: $0, rotation: photo.rotation)
+                }).first {
+                    loaded = (url, thumb)
+                }
+                if let img = await ImageLoader.shared.image(url, maxPixel: Self.screenPixels, rotation: photo.rotation),
+                   !Task.isCancelled {
+                    loaded = (url, img)
+                    shownURL = url
+                }
+            }
+            .task(id: "\(photo.url.path)|\(zoom.fullResolutionFor == photo.url)") {
+                guard zoom.fullResolutionFor == photo.url else { return }
+                let full = Int(max(pixelSize.width, pixelSize.height))
+                guard full > Self.screenPixels,
+                      let img = await ImageLoader.shared.image(photo.url, maxPixel: full, rotation: photo.rotation),
+                      !Task.isCancelled, shownURL == photo.url else { return }
+                loaded = (photo.url, img)
+            }
     }
 }
 
-private struct FaceBox: View {
-    let face: Face
-    let fit: CGRect
+/// Thumbnails in a floating HUD panel over the bottom of the photo, styled after AppSwitcher's ⌘⇥ panel:
+/// rounded HUD material, aspect-fit thumbnails, the selected one larger on a soft highlight with its name underneath.
+/// The selection follows the pointer (resting on the open photo otherwise); clicking opens that photo.
+private struct Filmstrip: View {
+    let photos: [Photo]
+    @Binding var current: URL?
+    @State private var hovered: URL?
+    @State private var scroller = StripScroller()
+    /// Pointer x in the strip's visible area, while over it.
+    @State private var pointerX: CGFloat?
+
+    static let cell = CGSize(width: 96, height: 72)
+    static let selectedScale: CGFloat = 1.45
+    /// Wide enough that the enlarged selection (and its highlight) barely overlaps its neighbors.
+    static let spacing: CGFloat = 44
+    static let margin: CGFloat = 16
+    static let cornerRadius: CGFloat = 20
+    static let labelHeight: CGFloat = 20
+    /// Pointer within this distance of either end of the strip scrolls it, faster nearer the end.
+    static let edgeZone: CGFloat = 70
+    static let maxScrollSpeed: CGFloat = 900
+    static var sidePadding: CGFloat { margin + (large.width - cell.width) / 2 }
+    static var large: CGSize { CGSize(width: cell.width * selectedScale, height: cell.height * selectedScale) }
+    /// Total height including the gap below the panel, for the pointer reveal zone.
+    static var height: CGFloat { margin * 2 + large.height + 8 + labelHeight + margin }
+
+    private var selected: URL? { hovered ?? current }
+
+    /// Width of all thumbnails, with room at both ends for the enlarged one.
+    private var contentWidth: CGFloat {
+        CGFloat(photos.count) * (Self.cell.width + Self.spacing) - Self.spacing + Self.large.width - Self.cell.width + 2 * Self.margin
+    }
 
     var body: some View {
-        let r = CGRect(x: fit.minX + face.rect.minX * fit.width, y: fit.minY + face.rect.minY * fit.height,
-                       width: face.rect.width * fit.width, height: face.rect.height * fit.height)
-        Rectangle()
-            .strokeBorder(.yellow, lineWidth: 2)
-            .frame(width: r.width, height: r.height)
-            .position(x: r.midX, y: r.midY)
-        Text(face.name)
-            .font(.caption.bold())
-            .padding(.horizontal, 4)
-            .background(.yellow, in: RoundedRectangle(cornerRadius: 3))
-            .foregroundStyle(.black)
-            .fixedSize()
-            .position(x: r.midX, y: r.maxY + 10)
+        VStack(spacing: 4) {
+            GeometryReader { geo in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    // Fixed slots: the selected thumbnail grows over the spacing, so the row never shifts under the pointer.
+                    LazyHStack(spacing: Self.spacing) {
+                        ForEach(photos) { p in
+                            StripCell(photo: p, isSelected: p.url == selected, isOpen: p.url == current)
+                                .frame(width: Self.cell.width, height: Self.large.height + 8)
+                                .zIndex(p.url == selected ? 1 : 0)
+                                .id(p.url)
+                                .onTapGesture { current = p.url }
+                        }
+                    }
+                    .padding(.horizontal, Self.sidePadding)
+                    .background(EnclosingScrollViewFinder { scroller.scrollView = $0 })
+                }
+                // Hover is tracked for the whole strip, not per thumbnail: when the row scrolls under a resting
+                // pointer, per-thumbnail hover would not update.
+                .onContinuousHover { phase in
+                    if case .active(let p) = phase { pointerX = p.x } else { pointerX = nil }
+                    pointerMoved(width: geo.size.width)
+                }
+                .onAppear {
+                    scroller.onScroll = { pointerMoved(width: geo.size.width, scrolling: true) }
+                    proxy.scrollTo(current, anchor: .center)
+                }
+                .onDisappear { scroller.setSpeed(0) }
+                .onChange(of: current) { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(current, anchor: .center) } }
+            }
+            }
+            .frame(height: Self.large.height + 8)
+            Text(label)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(height: Self.labelHeight)
+                .padding(.horizontal, Self.margin)
+        }
+        .padding(.vertical, Self.margin)
+        .frame(maxWidth: contentWidth)
+        .background(HUDMaterial(cornerRadius: Self.cornerRadius))
+        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+        .environment(\.colorScheme, .dark)
+        .padding(.horizontal, Self.margin)
+        .padding(.bottom, Self.margin)
+        .animation(.easeOut(duration: 0.12), value: selected)
     }
+
+    /// Selects the thumbnail under the pointer and sets the edge-scrolling speed.
+    private func pointerMoved(width: CGFloat, scrolling: Bool = false) {
+        guard let x = pointerX else {
+            hovered = nil
+            scroller.setSpeed(0)
+            return
+        }
+        let stride = Self.cell.width + Self.spacing
+        let i = Int(((x + scroller.offset - Self.sidePadding - Self.cell.width / 2) / stride).rounded())
+        let url = photos[min(max(i, 0), photos.count - 1)].url
+        if hovered != url { hovered = url }
+        guard !scrolling else { return }
+        let zone = Self.edgeZone
+        let left = max(0, (zone - x) / zone), right = max(0, (x - (width - zone)) / zone)
+        scroller.setSpeed(Self.maxScrollSpeed * (right * right - left * left))
+    }
+
+    private var label: String {
+        guard let p = photos.first(where: { $0.url == selected }) else { return "" }
+        return p.caption.map { "\($0) — \(p.name)" } ?? p.name
+    }
+}
+
+private struct StripCell: View {
+    let photo: Photo
+    let isSelected: Bool
+    let isOpen: Bool
+    @State private var image: CGImage?
+
+    var body: some View {
+        let box = isSelected ? Filmstrip.large : Filmstrip.cell
+        ZStack {
+            if isSelected {
+                // AppSwitcher's selection: label color at 18% on a rounded rectangle.
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.primary.opacity(0.18))
+                    .frame(width: box.width + 12, height: box.height + 8)
+            }
+            Group {
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay {
+                            if isOpen {
+                                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
+                            }
+                        }
+                } else {
+                    RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08))
+                }
+            }
+            .frame(maxWidth: box.width, maxHeight: box.height)
+            .opacity(isSelected || isOpen ? 1 : 0.85)
+        }
+        .frame(width: box.width + 12, height: box.height + 8)
+        .contentShape(Rectangle())
+        .task(id: photo.url) {
+            image = ImageLoader.shared.cachedThumbnail(photo, maxPixel: 256)
+            if image == nil { image = await ImageLoader.shared.thumbnail(photo, maxPixel: 256) }
+        }
+    }
+}
+
+/// Scrolls the strip's underlying NSScrollView continuously while the pointer rests near either end.
+@MainActor
+private final class StripScroller {
+    weak var scrollView: NSScrollView?
+    var onScroll: (() -> Void)?
+    private var speed: CGFloat = 0
+    private var task: Task<Void, Never>?
+
+    var offset: CGFloat { scrollView?.contentView.bounds.origin.x ?? 0 }
+
+    /// Points per second; negative scrolls left, 0 stops.
+    func setSpeed(_ s: CGFloat) {
+        speed = s
+        if s == 0 {
+            task?.cancel()
+            task = nil
+            return
+        }
+        guard task == nil else { return }
+        task = Task { @MainActor [weak self] in
+            var last = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard let self, let sv = self.scrollView, let doc = sv.documentView else { return }
+                let now = Date()
+                let dt = now.timeIntervalSince(last)
+                last = now
+                let clip = sv.contentView
+                let maxX = max(0, doc.frame.width - clip.bounds.width)
+                var origin = clip.bounds.origin
+                let x = min(max(0, origin.x + self.speed * dt), maxX)
+                guard x != origin.x else { continue }
+                origin.x = x
+                clip.scroll(to: origin)
+                sv.reflectScrolledClipView(clip)
+                self.onScroll?()
+            }
+        }
+    }
+}
+
+/// Hands over the AppKit scroll view that backs the SwiftUI ScrollView this is placed in.
+private struct EnclosingScrollViewFinder: NSViewRepresentable {
+    let found: (NSScrollView) -> Void
+
+    func makeNSView(context: Context) -> FinderView {
+        let v = FinderView()
+        v.found = found
+        return v
+    }
+
+    func updateNSView(_ v: FinderView, context: Context) {
+        v.found = found
+        v.report()
+    }
+
+    final class FinderView: NSView {
+        var found: ((NSScrollView) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            report()
+        }
+        func report() {
+            if let sv = enclosingScrollView { found?(sv) }
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// AppSwitcher's panel background: the HUD material, blurring the photo behind it,
+/// at `opacity` so more of the photo shows through.
+private struct HUDMaterial: NSViewRepresentable {
+    let cornerRadius: CGFloat
+    var opacity: CGFloat = 0.55
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .hudWindow
+        v.blendingMode = .withinWindow
+        v.state = .active
+        v.alphaValue = opacity
+        v.wantsLayer = true
+        v.layer?.cornerRadius = cornerRadius
+        v.layer?.masksToBounds = true
+        return v
+    }
+
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }
 
 struct InfoPanel: View {
