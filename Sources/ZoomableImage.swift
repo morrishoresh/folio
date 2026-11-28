@@ -496,6 +496,11 @@ private final class ImageCanvas: NSView {
     /// Slides the strip one page so the neighbor fills the window, then calls `navigate`; springs back if it fails.
     func slide(_ direction: Int, navigate: @escaping () -> Bool) {
         finishPendingSlide()
+        // No photo on that side (first or last): just settle back instead of sliding out and back.
+        guard hasNeighbor(direction) else {
+            springBack()
+            return
+        }
         layoutNeighbors()
         let target = -CGFloat(direction) * (page.width + gap)
         var done = false
@@ -530,6 +535,10 @@ private final class ImageCanvas: NSView {
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         strip.transform = CATransform3DIdentity
         CATransaction.commit()
+    }
+
+    private func hasNeighbor(_ direction: Int) -> Bool {
+        (direction > 0 ? next : previous) != nil
     }
 
     func resetSwipe() {
@@ -572,8 +581,10 @@ private final class ImageCanvas: NSView {
         let dx = (event.locationInWindow.x - start.point.x) / m
         let dy = (event.locationInWindow.y - start.point.y) / m
         if swiping {
-            // The photo and its neighbors follow the pointer horizontally.
-            withoutAnimation { strip.transform = CATransform3DMakeTranslation(dx, 0, 0) }
+            // The photo and its neighbors follow the pointer horizontally; toward a missing neighbor
+            // (first or last photo) it moves a third as far, like scrolling past the end of a list.
+            let resisted = hasNeighbor(dx < 0 ? 1 : -1) ? dx : dx / 3
+            withoutAnimation { strip.transform = CATransform3DMakeTranslation(resisted, 0, 0) }
             return
         }
         let origin = NSPoint(x: start.origin.x - dx, y: start.origin.y + dy)
