@@ -3,16 +3,18 @@ import SwiftUI
 
 @main
 struct FolioApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var library = Library()
 
     var body: some Scene {
-        WindowGroup("Folio", id: "main") {
+        WindowGroup("Folio", id: LibraryWindow.id) {
             ContentView()
                 .environment(library)
                 .frame(minWidth: 800, minHeight: 500)
         }
         .commands {
             ViewerCommands()
+            LibraryCommands()
             CommandGroup(replacing: .newItem) {
                 Button("New Album…") { NotificationCenter.default.post(name: .newAlbum, object: nil) }
                     .keyboardShortcut("n")

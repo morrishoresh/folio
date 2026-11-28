@@ -11,9 +11,7 @@ struct PhotoViewer: View {
     @State private var zoom = ZoomController()
     /// The thumbnail strip slides in when the pointer nears the bottom edge and out after it leaves,
     /// unless brought in with T (pinned) until T is pressed again.
-    @State private var stripShown = false
-    @State private var stripPinned = false
-    @State private var hideStrip: Task<Void, Never>?
+    @State private var strip = HoverPanel()
     @FocusState private var focused: Bool
 
     private var index: Int { photos.firstIndex { $0.url == current } ?? 0 }
@@ -28,25 +26,21 @@ struct PhotoViewer: View {
             _current.wrappedValue = photos[i + delta].url
             return true
         }
-        HStack(spacing: 0) {
-            ZStack(alignment: .bottom) {
-                PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
-                SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
-                if photos.count > 1 {
-                    // Always present, so showing and hiding are both a slide and fade (not an insertion/removal).
-                    Filmstrip(photos: photos, current: $current)
-                        .offset(y: stripShown ? 0 : Filmstrip.height)
-                        .opacity(stripShown ? 1 : 0)
-                        .allowsHitTesting(stripShown)
-                }
-            }
-            .animation(.easeInOut(duration: 0.25), value: stripShown)
-            .onChange(of: zoom.pointerNearBottom) { _, near in near ? revealStrip() : scheduleStripHide() }
-            if showInfo {
-                Divider()
-                InfoPanel(photo: photo).frame(width: 320)
+        ZStack(alignment: .bottom) {
+            PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
+            SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
+            if showInfo { InfoOverlay(photo: photo, top: Filmstrip.margin) }
+            if photos.count > 1 {
+                // Always present, so showing and hiding are both a slide and fade (not an insertion/removal).
+                Filmstrip(photos: photos, current: $current)
+                    .offset(y: strip.shown ? 0 : Filmstrip.height)
+                    .opacity(strip.shown ? 1 : 0)
+                    .allowsHitTesting(strip.shown)
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: strip.shown)
+        .animation(.easeInOut(duration: 0.25), value: showInfo)
+        .onChange(of: zoom.pointerNearBottom) { _, near in strip.pointerNear(near) }
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
@@ -63,7 +57,7 @@ struct PhotoViewer: View {
             switch press.characters.lowercased() {
             case "i": showInfo.toggle()
             case "f": showFaces.toggle()
-            case "t": toggleStrip()
+            case "t": strip.toggle()
             case "+", "=": zoom.zoomIn()
             case "-": zoom.zoomOut()
             case "0": zoom.fit()
@@ -93,7 +87,7 @@ struct PhotoViewer: View {
             }
             ToolbarGap()
             ToolbarItem {
-                Toggle(isOn: Binding(get: { stripShown && stripPinned }, set: { _ in toggleStrip() })) {
+                Toggle(isOn: Binding(get: { strip.isPinned }, set: { _ in strip.toggle() })) {
                     Label("Thumbnails", systemImage: "rectangle.bottomthird.inset.filled")
                 }
                 .help("Keep the thumbnails shown (T); otherwise they appear when the pointer nears the bottom")
@@ -111,35 +105,6 @@ struct PhotoViewer: View {
         photos.indices.contains(index + delta) ? photos[index + delta] : nil
     }
 
-    private func revealStrip() {
-        hideStrip?.cancel()
-        hideStrip = nil
-        if !stripShown { stripShown = true }
-    }
-
-    private func scheduleStripHide() {
-        guard stripShown, !stripPinned, hideStrip == nil else { return }
-        hideStrip = Task {
-            try? await Task.sleep(for: .seconds(0.5))
-            guard !Task.isCancelled else { return }
-            stripShown = false
-            hideStrip = nil
-        }
-    }
-
-    /// T: bring the strip in and keep it, or send it away.
-    private func toggleStrip() {
-        hideStrip?.cancel()
-        hideStrip = nil
-        if stripShown {
-            stripShown = false
-            stripPinned = false
-        } else {
-            stripShown = true
-            stripPinned = true
-        }
-    }
-
     /// Keys and toolbar buttons: the neighbor slides in.
     private func go(_ delta: Int) -> KeyPress.Result {
         if photos.indices.contains(index + delta) { zoom.go(delta) }
@@ -153,8 +118,47 @@ struct PhotoViewer: View {
 
 }
 
+/// A panel that slides in while the pointer is near its edge and out 0.5 s after it leaves,
+/// unless brought in with `toggle()` (pinned) until toggled again.
+@MainActor @Observable
+final class HoverPanel {
+    private(set) var shown = false
+    private(set) var pinned = false
+    @ObservationIgnored private var hide: Task<Void, Never>?
+
+    var isPinned: Bool { shown && pinned }
+
+    func pointerNear(_ near: Bool) {
+        near ? reveal() : scheduleHide()
+    }
+
+    private func reveal() {
+        hide?.cancel()
+        hide = nil
+        if !shown { shown = true }
+    }
+
+    private func scheduleHide() {
+        guard shown, !pinned, hide == nil else { return }
+        hide = Task {
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled else { return }
+            shown = false
+            hide = nil
+        }
+    }
+
+    /// Brings the panel in and keeps it, or sends it away.
+    func toggle() {
+        hide?.cancel()
+        hide = nil
+        shown.toggle()
+        pinned = shown
+    }
+}
+
 /// Round previous/next buttons on a translucent background, shown while the pointer is near that edge.
-private struct SideArrows: View {
+struct SideArrows: View {
     let hoverSide: Int
     let canGoBack: Bool
     let canGoForward: Bool
@@ -188,7 +192,7 @@ private struct SideArrows: View {
 }
 
 /// Loads the photo progressively (cached thumbnail, screen-sized, then full resolution once zoomed in far enough).
-private struct PhotoCanvas: View {
+struct PhotoCanvas: View {
     let photo: Photo
     let previous: Photo?
     let next: Photo?
@@ -205,14 +209,7 @@ private struct PhotoCanvas: View {
         return Int(max(s?.width ?? 2560, s?.height ?? 1600))
     }
 
-    /// Full-resolution size as displayed: EXIF orientation 5–8 and odd Picasa rotations swap width and height.
-    private var pixelSize: CGSize {
-        let e = photo.embedded
-        var w = CGFloat(e.pixelWidth), h = CGFloat(e.pixelHeight)
-        if e.orientation >= 5 { swap(&w, &h) }
-        if photo.rotation % 2 == 1 { swap(&w, &h) }
-        return CGSize(width: w, height: h)
-    }
+    private var pixelSize: CGSize { photo.displaySize }
 
     private func neighborImage(_ p: Photo?) -> NeighborImage? {
         p.map { NeighborImage(id: $0.url, image: neighborImages[$0.url]
@@ -260,7 +257,7 @@ private struct PhotoCanvas: View {
 /// Thumbnails in a floating HUD panel over the bottom of the photo, styled after AppSwitcher's ⌘⇥ panel:
 /// rounded HUD material, aspect-fit thumbnails, the selected one larger on a soft highlight with its name underneath.
 /// The selection follows the pointer (resting on the open photo otherwise); clicking opens that photo.
-private struct Filmstrip: View {
+struct Filmstrip: View {
     let photos: [Photo]
     @Binding var current: URL?
     @State private var hovered: URL?
@@ -476,6 +473,27 @@ private struct EnclosingScrollViewFinder: NSViewRepresentable {
     }
 }
 
+
+/// The info panel as a translucent layer over the right side of the photo.
+struct InfoOverlay: View {
+    let photo: Photo
+    /// Gap above the panel.
+    let top: CGFloat
+
+    var body: some View {
+        InfoPanel(photo: photo)
+            .scrollContentBackground(.hidden)
+            .frame(width: 320)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Filmstrip.cornerRadius))
+            .clipShape(RoundedRectangle(cornerRadius: Filmstrip.cornerRadius))
+            .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+            .environment(\.colorScheme, .dark)
+            .padding(.top, top)
+            .padding([.trailing, .bottom], Filmstrip.margin)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+    }
+}
 
 struct InfoPanel: View {
     let photo: Photo

@@ -16,6 +16,10 @@ final class ZoomController {
     private(set) var pointerNearBottom = false
     /// Covers the thumbnail panel (about 180 pt including its gap to the edge).
     static let revealZone: CGFloat = 190
+    /// The pointer is over the photo, within `topRevealZone` of its top edge.
+    private(set) var pointerNearTop = false
+    /// Covers the quick viewer's title bar and the control panel below it.
+    static let topRevealZone: CGFloat = 100
 
     /// The pointer is near the left (-1) or right (1) edge, in the middle band of the photo; 0 otherwise.
     private(set) var hoverSide = 0
@@ -23,6 +27,10 @@ final class ZoomController {
 
     fileprivate func setPointerNearBottom(_ near: Bool) {
         if pointerNearBottom != near { pointerNearBottom = near }
+    }
+
+    fileprivate func setPointerNearTop(_ near: Bool) {
+        if pointerNearTop != near { pointerNearTop = near }
     }
 
     fileprivate func setHoverSide(_ side: Int) {
@@ -155,6 +163,7 @@ final class ZoomScrollView: NSScrollView {
         let p = convert(event.locationInWindow, from: nil)
         let fromBottom = isFlipped ? bounds.height - p.y : p.y
         controller?.setPointerNearBottom(fromBottom < ZoomController.revealZone)
+        controller?.setPointerNearTop(bounds.height - fromBottom < ZoomController.topRevealZone)
         // Arrows appear near the left and right edges, in the middle half of the height.
         let middle = fromBottom > bounds.height * 0.25 && fromBottom < bounds.height * 0.75
         let zone = ZoomController.sideZone
@@ -164,6 +173,7 @@ final class ZoomScrollView: NSScrollView {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         controller?.setPointerNearBottom(false)
+        controller?.setPointerNearTop(false)
         controller?.setHoverSide(0)
     }
 

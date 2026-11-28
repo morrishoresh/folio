@@ -28,10 +28,20 @@ Picture viewer that builds albums from folders, reads Picasa metadata, and runs 
 - Moving to the next or previous photo (drag, arrows, ←/→, toolbar) slides the neighbor in; jumping further (thumbnail strip) crossfades.
   - Mouse: scroll wheel zooms at the pointer (⇧ + wheel pans), drag to pan, double-click toggles fit / 100%. A Magic Mouse scrolls like a trackpad: it pans, and zooms with ⌘ or ⌥.
   - The full-resolution image is loaded once the zoom needs more pixels than the screen-sized one.
-- Info panel: name, folder, rating, caption, tags, people, plus camera (model, lens, software), exposure (focal length, aperture, shutter, ISO, exposure compensation, mode, metering, flash, white balance), file (date taken, dimensions, size, format, color profile) and GPS location with Open in Maps.
+- Info panel (I), a translucent layer over the right side of the photo: name, folder, rating, caption, tags, people, plus camera (model, lens, software), exposure (focal length, aperture, shutter, ISO, exposure compensation, mode, metering, flash, white balance), file (date taken, dimensions, size, format, color profile) and GPS location with Open in Maps.
 - Select several albums and folders in the sidebar (⌘-click, ⇧-click) to browse their photos together, without duplicates.
 - Search matches name, caption, tags, people and Picasa album names. Scope: **Selected Folders** or **All Albums** (scope bar under the search field, or the picker at the top of the Filters panel).
 - Filters panel: starred/rated, tags, people (AND across selections), using the same scope.
+
+## Opening photos from Finder
+
+- Settings > Finder > **Use Folio** makes Folio open JPEG, PNG, HEIC, TIFF, GIF, WebP, RAW and the other formats it reads (**Use Preview** switches back). Folio is also listed under Open With for any image.
+- A photo opened from Finder (or dropped on the Dock icon) shows in its own window, without the library window: no visible title bar, the photo fills the window. The thumbnail strip holds the other photos in its folder, sorted by name; opening several photos at once shows only those. Opening a photo a viewer already shows brings that viewer forward.
+- Zoom, pan, swipe, side arrows and the thumbnail strip work as in the main viewer.
+- Control panel: a HUD panel at the top (previous/next, zoom, name and position, thumbnails, face names, info, Show in Finder). It shows briefly on opening, slides in when the pointer nears the top edge and out 0.5 s after it leaves, together with the window buttons; C keeps it shown until C is pressed again.
+- I (or the info button) shows the info panel as a translucent layer over the right side of the photo.
+- Esc closes the window (or fits the photo first, when zoomed in).
+- Window > Library (⌘L), or clicking the Dock icon, opens the library window.
 
 ## Slideshow
 

@@ -34,11 +34,52 @@ struct SettingsView: View {
             }
             .tabItem { Label("Slideshow", systemImage: "play.rectangle") }
 
+            FinderSettings()
+                .tabItem { Label("Finder", systemImage: "macwindow") }
+
             CacheSettings()
                 .tabItem { Label("Cache", systemImage: "internaldrive") }
         }
         .formStyle(.grouped)
         .frame(width: 480, height: 320)
+    }
+}
+
+private struct FinderSettings: View {
+    @State private var handler = DefaultViewer.current
+    @State private var busy = false
+    @State private var failed: [String] = []
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Photos open in") {
+                    Text(handler.map { FileManager.default.displayName(atPath: $0.path) } ?? "—")
+                }
+                HStack {
+                    Button("Use Folio") { change(to: Bundle.main.bundleURL) }
+                        .disabled(busy || DefaultViewer.isFolio(handler))
+                    Button("Use Preview") { if let p = DefaultViewer.preview { change(to: p) } }
+                        .disabled(busy || DefaultViewer.preview == nil || handler == DefaultViewer.preview)
+                }
+            } footer: {
+                Text("For JPEG, PNG, HEIC, TIFF, GIF, WebP, RAW and the other formats Folio reads. A photo opened from Finder shows in its own window, with the other photos in its folder in the thumbnail strip; opening several photos at once shows only those.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !failed.isEmpty {
+                Text("Not changed: \(failed.joined(separator: ", "))").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func change(to app: URL) {
+        busy = true
+        Task {
+            failed = await DefaultViewer.set(app).map { $0.preferredFilenameExtension ?? $0.identifier }
+            handler = DefaultViewer.current
+            busy = false
+        }
     }
 }
 

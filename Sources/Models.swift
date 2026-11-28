@@ -199,6 +199,14 @@ struct Photo: Identifiable, Hashable, Codable {
     var isStarred: Bool { rating > 0 }
     var rotation: Int { picasa?.rotation ?? 0 }
 
+    /// Full-resolution size as displayed: EXIF orientation 5–8 and odd Picasa rotations swap width and height.
+    var displaySize: CGSize {
+        var w = CGFloat(embedded.pixelWidth), h = CGFloat(embedded.pixelHeight)
+        if embedded.orientation >= 5 { swap(&w, &h) }
+        if rotation % 2 == 1 { swap(&w, &h) }
+        return CGSize(width: w, height: h)
+    }
+
     static func union(_ a: [String], _ b: [String]) -> [String] {
         var seen = Set<String>()
         return (a + b).filter { seen.insert($0.lowercased()).inserted }
