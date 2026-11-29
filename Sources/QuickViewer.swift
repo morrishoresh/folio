@@ -137,7 +137,7 @@ final class QuickViewerModel {
 
 /// Window without a title bar, so its corners are square. The window buttons are in the control panel,
 /// which also moves the window when dragged.
-final class QuickViewerWindow: NSWindow {
+final class QuickViewerWindow: NSWindow, NSWindowDelegate {
     let model: QuickViewerModel
     private static let minimum = NSSize(width: 560, height: 360)
 
@@ -150,6 +150,7 @@ final class QuickViewerWindow: NSWindow {
         collectionBehavior = [.fullScreenPrimary]
         isReleasedWhenClosed = false
         tabbingMode = .disallowed
+        delegate = self
         backgroundColor = .black
         minSize = Self.minimum
         title = first.name
@@ -206,6 +207,12 @@ final class QuickViewerWindow: NSWindow {
         guard let photo = model.photos.first(where: { $0.url == sizedFor }) else { return }
         let base = Self.fittedSize(for: photo, on: screen, factor: 1)
         sizeFactor = max(frame.width / base.width, frame.height / base.height)
+    }
+
+    /// In full screen the menu bar never shows, so nothing covers the top of the photo.
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = [])
+        -> NSApplication.PresentationOptions {
+        [.fullScreen, .hideDock, .hideMenuBar]
     }
 
     override func close() {
