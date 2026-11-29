@@ -196,6 +196,18 @@ final class ZoomScrollView: NSScrollView {
         controller?.setHoverSide(!middle ? 0 : p.x < zone ? -1 : p.x > bounds.width - zone ? 1 : 0)
     }
 
+    /// The event is within the controller's `windowDragZone` of the top edge.
+    func isInWindowDragZone(_ event: NSEvent) -> Bool {
+        guard let zone = controller?.windowDragZone, zone > 0 else { return false }
+        let p = convert(event.locationInWindow, from: nil)
+        return (isFlipped ? p.y : bounds.height - p.y) < zone
+    }
+
+    // Clicks on the background around a fitted image land here, not on the canvas.
+    override func mouseDown(with event: NSEvent) {
+        if isInWindowDragZone(event) { window?.performDrag(with: event) } else { super.mouseDown(with: event) }
+    }
+
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         controller?.setPointerNearBottom(false)
@@ -610,12 +622,9 @@ private final class ImageCanvas: NSView {
             scrollView?.toggleZoom(at: convert(event.locationInWindow, from: nil))
             return
         }
-        if let sv = scrollView, let zone = sv.controller?.windowDragZone, zone > 0 {
-            let p = sv.convert(event.locationInWindow, from: nil)
-            if (sv.isFlipped ? p.y : sv.bounds.height - p.y) < zone {
-                window?.performDrag(with: event)
-                return
-            }
+        if let sv = scrollView, sv.isInWindowDragZone(event) {
+            window?.performDrag(with: event)
+            return
         }
         guard let clip = superview as? NSClipView else { return }
         finishPendingSlide()
