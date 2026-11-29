@@ -17,7 +17,6 @@ enum QuickViewer {
             return
         }
         let w = QuickViewerWindow(opened: files)
-        if let last = windows.last { w.setFrameTopLeftPoint(last.cascadeTopLeft(from: NSPoint(x: last.frame.minX, y: last.frame.maxY))) }
         windows.append(w)
         Task { await w.present() }
     }
@@ -236,12 +235,16 @@ final class QuickViewerWindow: NSWindow, NSWindowDelegate {
         }, completionHandler: nil)
     }
 
-    /// The photo at up to 75% of the screen, centered, never smaller than the minimum size.
+    /// The photo at up to 75% of the screen, centered on the whole screen (not the area left by the
+    /// menu bar and Dock), moved only as far as needed to stay clear of them; never smaller than the minimum size.
     private static func initialFrame(for photo: Photo) -> NSRect {
         let screen = NSApp.keyWindow?.screen ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let full = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = screen?.visibleFrame ?? full
         let size = fittedSize(for: photo, on: screen, factor: 1)
-        return NSRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2, width: size.width, height: size.height)
+        let x = min(max(full.midX - size.width / 2, visible.minX), visible.maxX - size.width)
+        let y = min(max(full.midY - size.height / 2, visible.minY), visible.maxY - size.height)
+        return NSRect(x: x, y: y, width: size.width, height: size.height)
     }
 
     /// The photo's shape at up to 75% of the screen, whatever its pixel size, times `factor`,
