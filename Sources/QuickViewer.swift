@@ -10,7 +10,7 @@ enum QuickViewer {
         let files = urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }
         guard !files.isEmpty else { return }
         Backdrop.install()
-        NSApp.activate()
+        activate()
         // Opening the photo a viewer already shows brings that viewer forward.
         if files.count == 1, let w = windows.first(where: { $0.model.current?.path == files[0].path }) {
             w.makeKeyAndOrderFront(nil)
@@ -21,27 +21,72 @@ enum QuickViewer {
         Task { await w.present() }
     }
 
+    /// Folio Viewer has no Dock icon (LSUIElement), so it is not activated when Finder opens a photo,
+    /// and `NSApp.activate()` only asks the active app to yield, which Finder does not.
+    static func activate() {
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     fileprivate static func closed(_ w: QuickViewerWindow) {
         windows.removeAll { $0 === w }
     }
 }
 
-/// Darkens the desktop and other windows on every screen while a viewer is the key window, as if seen
-/// through a sheet of tinted glass: a gray tint, unblurred, with a faint reflection across it.
+/// The backdrop's look, set in the viewer's settings and kept across launches.
+@MainActor @Observable
+final class BackdropStyle {
+    static let shared = BackdropStyle()
+
+    /// How much of the desktop shows through the black tint: 0 opaque, 1 no tint.
+    var transparency: Double { didSet { changed() } }
+    /// Blur radius of the desktop and windows behind, in points.
+    var blur: Double { didSet { changed() } }
+
+    static let maxBlur: Double = 40
+    private static let defaults: [String: Double] = ["backdropTransparency": 0.7, "backdropBlur": 0]
+
+    private init() {
+        let d = UserDefaults.standard
+        d.register(defaults: Self.defaults)
+        transparency = d.double(forKey: "backdropTransparency")
+        blur = d.double(forKey: "backdropBlur")
+    }
+
+    var isDefault: Bool {
+        transparency == Self.defaults["backdropTransparency"] && blur == Self.defaults["backdropBlur"]
+    }
+
+    func reset() {
+        transparency = Self.defaults["backdropTransparency"]!
+        blur = Self.defaults["backdropBlur"]!
+    }
+
+    private func changed() {
+        let d = UserDefaults.standard
+        d.set(transparency, forKey: "backdropTransparency")
+        d.set(blur, forKey: "backdropBlur")
+        Backdrop.restyle()
+    }
+}
+
+/// Covers the desktop and other windows on every screen while a viewer is the main window, as if seen
+/// through a sheet of tinted glass: a tint (`BackdropStyle`), optionally blurred, with a faint reflection across it.
 /// Click-through, so clicking another window or the desktop switches to it (and the backdrop fades out).
 @MainActor
 private enum Backdrop {
-    /// Opacity of the black tint.
-    static let darkness: CGFloat = 0.3
     private static var windows: [NSWindow] = []
     private static var installed = false
     private static var pending = false
+    private static var visible = false
 
     static func install() {
         guard !installed else { return }
         installed = true
-        let names: [Notification.Name] = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-                                          NSApplication.didResignActiveNotification, NSApplication.didChangeScreenParametersNotification]
+        // Main, not key: the settings popover takes key status while the viewer stays main.
+        let names: [Notification.Name] = [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
+                                          NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification,
+                                          NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification,
+                                          NSApplication.didChangeScreenParametersNotification]
         for name in names {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { scheduleUpdate() }
@@ -49,7 +94,7 @@ private enum Backdrop {
         }
     }
 
-    /// Coalesced, so moving key status between two viewers does not flash the backdrop out and in.
+    /// Coalesced, so moving main status between two viewers does not flash the backdrop out and in.
     private static func scheduleUpdate() {
         guard !pending else { return }
         pending = true
@@ -60,9 +105,9 @@ private enum Backdrop {
     }
 
     private static func update() {
-        guard NSApp.isActive, let viewer = NSApp.keyWindow as? QuickViewerWindow, viewer.isVisible,
+        guard NSApp.isActive, let viewer = NSApp.mainWindow as? QuickViewerWindow, viewer.isVisible,
               !viewer.styleMask.contains(.fullScreen) else {
-            fade(to: 0)
+            fadeOut()
             return
         }
         let screens = NSScreen.screens
@@ -72,14 +117,52 @@ private enum Backdrop {
             w.order(.below, relativeTo: viewer.windowNumber)
         }
         for w in windows.dropFirst(screens.count) { w.orderOut(nil) }
-        fade(to: 1)
-    }
-
-    private static func fade(to alpha: CGFloat) {
+        visible = true
+        restyle()
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.2
-            for w in windows { w.animator().alphaValue = alpha }
+            for w in windows { w.animator().alphaValue = 1 }
         }
+    }
+
+    /// Ordered out once faded, so the blur (which window alpha does not fade) does not stay behind.
+    private static func fadeOut() {
+        guard visible else { return }
+        visible = false
+        for w in windows { setBlur(0, of: w) }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.2
+            for w in windows { w.animator().alphaValue = 0 }
+        }, completionHandler: {
+            MainActor.assumeIsolated {
+                guard !visible else { return }
+                for w in windows { w.orderOut(nil) }
+            }
+        })
+    }
+
+    /// Applies the current `BackdropStyle`.
+    static func restyle() {
+        let style = BackdropStyle.shared
+        let tint = NSColor(white: 0, alpha: 1 - style.transparency).cgColor
+        for w in windows {
+            w.contentView?.layer?.backgroundColor = tint
+            if visible { setBlur(style.blur, of: w) }
+        }
+    }
+
+    private typealias SetBlur = @convention(c) (Int32, Int, Int32) -> Int32
+    private typealias Connection = @convention(c) () -> Int32
+    /// Private CoreGraphics calls that blur what is behind a window (none in the public API take a radius).
+    private static let blurFunctions: (SetBlur, Connection)? = {
+        guard let set = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGSSetWindowBackgroundBlurRadius"),
+              let conn = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGSDefaultConnectionForThread") else { return nil }
+        return (unsafeBitCast(set, to: SetBlur.self), unsafeBitCast(conn, to: Connection.self))
+    }()
+
+    private static func setBlur(_ radius: Double, of w: NSWindow) {
+        guard let (set, conn) = blurFunctions, w.windowNumber > 0 else { return }
+        _ = set(conn(), w.windowNumber, Int32(radius.rounded()))
     }
 
     private static func makeWindow() -> NSWindow {
@@ -90,7 +173,6 @@ private enum Backdrop {
         w.backgroundColor = .clear
         let glass = NSView()
         glass.wantsLayer = true
-        glass.layer?.backgroundColor = NSColor.black.withAlphaComponent(darkness).cgColor
         // Reflection: a soft diagonal sheen, brightest at the top left, plus a fainter band lower down.
         let sheen = CAGradientLayer()
         sheen.startPoint = CGPoint(x: 0, y: 1)
@@ -113,6 +195,8 @@ private enum Backdrop {
 final class QuickViewerModel {
     var photos: [Photo]
     var current: URL?
+    /// Set from entering full screen until leaving it.
+    var isFullScreen = false
 
     init(photo: Photo) {
         photos = [photo]
@@ -138,7 +222,8 @@ final class QuickViewerModel {
 /// which also moves the window when dragged.
 final class QuickViewerWindow: NSWindow, NSWindowDelegate {
     let model: QuickViewerModel
-    private static let minimum = NSSize(width: 560, height: 360)
+    /// Room for the control panel with the photo name at its narrowest, and for the thumbnail strip below it.
+    private static let minimum = NSSize(width: ControlPanel.minWidth, height: (ControlPanel.height + Filmstrip.height + 40).rounded())
 
     init(opened: [URL]) {
         let first = FolderPhotos.photo(opened[0], picasa: Picasa.load(folder: opened[0].deletingLastPathComponent()))
@@ -208,6 +293,9 @@ final class QuickViewerWindow: NSWindow, NSWindowDelegate {
         sizeFactor = max(frame.width / base.width, frame.height / base.height)
     }
 
+    func windowWillEnterFullScreen(_ notification: Notification) { model.isFullScreen = true }
+    func windowDidExitFullScreen(_ notification: Notification) { model.isFullScreen = false }
+
     /// In full screen the menu bar never shows, so nothing covers the top of the photo.
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = [])
         -> NSApplication.PresentationOptions {
@@ -226,6 +314,7 @@ final class QuickViewerWindow: NSWindow, NSWindowDelegate {
         let target = frame
         alphaValue = 0
         setFrame(target.insetBy(dx: target.width * 0.04, dy: target.height * 0.04), display: false)
+        QuickViewer.activate()
         makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.28
@@ -318,6 +407,7 @@ struct QuickViewerView: View {
     /// Each slides in while the pointer is near its edge; T and C keep them shown.
     @State private var strip = HoverPanel()
     @State private var controls = HoverPanel()
+    @State private var showSettings = false
     @FocusState private var focused: Bool
 
     private var photos: [Photo] { model.photos }
@@ -326,7 +416,8 @@ struct QuickViewerView: View {
 
     var body: some View {
         let _ = zoom.navigate = { [model] in model.step($0) }
-        let _ = zoom.windowDragZone = ZoomController.topRevealZone
+        // A full-screen window cannot be moved, so the top of the photo pans and swipes like the rest.
+        let _ = zoom.windowDragZone = model.isFullScreen ? 0 : ZoomController.topRevealZone
         ZStack {
             PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
             SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
@@ -341,7 +432,8 @@ struct QuickViewerView: View {
             }
             ControlPanel(window: window, photo: photo, position: "\(index + 1) of \(photos.count)", zoom: zoom,
                          canGoBack: index > 0, canGoForward: index < photos.count - 1,
-                         stripPinned: strip.isPinned, toggleStrip: { strip.toggle() }, showInfo: $showInfo, showFaces: $showFaces)
+                         stripPinned: strip.isPinned, toggleStrip: { strip.toggle() }, showInfo: $showInfo, showFaces: $showFaces,
+                         showSettings: $showSettings)
                 .offset(y: controls.shown ? 0 : -2 * ControlPanel.height)
                 .opacity(controls.shown ? 1 : 0)
                 .allowsHitTesting(controls.shown)
@@ -352,13 +444,15 @@ struct QuickViewerView: View {
         .animation(.easeInOut(duration: 0.25), value: controls.shown)
         .animation(.easeInOut(duration: 0.25), value: showInfo)
         .onChange(of: zoom.pointerNearBottom) { _, near in strip.pointerNear(near) }
-        .onChange(of: zoom.pointerNearTop) { _, near in controls.pointerNear(near) }
+        // The panel stays while its settings popover is open (the pointer is then over the popover).
+        .onChange(of: zoom.pointerNearTop) { _, near in controls.pointerNear(near || showSettings) }
+        .onChange(of: showSettings) { _, open in controls.pointerNear(open || zoom.pointerNearTop) }
         .onChange(of: model.current, initial: true) { photoChanged(photo) }
         .task {
             // Show the controls briefly on opening, so they can be found.
             controls.pointerNear(true)
             try? await Task.sleep(for: .seconds(1.5))
-            controls.pointerNear(zoom.pointerNearTop)
+            controls.pointerNear(zoom.pointerNearTop || showSettings)
         }
         .focusable()
         .focusEffectDisabled()
@@ -417,10 +511,13 @@ private struct ControlPanel: View {
     let toggleStrip: () -> Void
     @Binding var showInfo: Bool
     @Binding var showFaces: Bool
+    @Binding var showSettings: Bool
 
     static let margin: CGFloat = 10
     /// Panel plus its gap to the top edge.
     static let height: CGFloat = 44 + margin
+    /// Every button at full size and the name at its minimum width, plus the gaps to the window's sides.
+    static let minWidth: CGFloat = 610
 
     var body: some View {
         HStack(spacing: 2) {
@@ -452,6 +549,8 @@ private struct ControlPanel: View {
             HUDButton(symbol: "person.crop.square", help: "Show face names (F)", isOn: showFaces) { showFaces.toggle() }
             HUDButton(symbol: "info.circle", help: "Show info (I)", isOn: showInfo) { showInfo.toggle() }
             HUDButton(symbol: "folder", help: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo.url]) }
+            HUDButton(symbol: "gearshape", help: "Settings", isOn: showSettings) { showSettings.toggle() }
+                .popover(isPresented: $showSettings, arrowEdge: .bottom) { ViewerSettings() }
         }
         .padding(.horizontal, 8)
         .frame(height: 44)
@@ -466,6 +565,35 @@ private struct ControlPanel: View {
 
     private var separator: some View {
         Divider().frame(height: 22).padding(.horizontal, 4)
+    }
+}
+
+/// The backdrop's look, applied as the sliders move.
+private struct ViewerSettings: View {
+    @Bindable private var style = BackdropStyle.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Background").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+                row("Transparency", $style.transparency, in: 0...1, value: "\(Int((style.transparency * 100).rounded()))%")
+                row("Blur", $style.blur, in: 0...BackdropStyle.maxBlur, value: "\(Int(style.blur.rounded())) pt")
+            }
+            HStack {
+                Spacer()
+                Button("Reset") { style.reset() }.disabled(style.isDefault)
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+    }
+
+    private func row(_ label: String, _ binding: Binding<Double>, in range: ClosedRange<Double>, value: String) -> some View {
+        GridRow {
+            Text(label)
+            Slider(value: binding, in: range)
+            Text(value).monospacedDigit().foregroundStyle(.secondary).frame(width: 44, alignment: .trailing)
+        }
     }
 }
 
