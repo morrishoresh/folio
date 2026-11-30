@@ -1,23 +1,24 @@
 import AppKit
 import SwiftUI
 
-/// Photos opened from Finder (or dropped on the Dock icon), each request in its own viewer window.
+/// Photos opened from Finder, all in one viewer window: opening more while it is open shows them in it.
 @MainActor
 enum QuickViewer {
-    private static var windows: [QuickViewerWindow] = []
+    private static var window: QuickViewerWindow?
 
     static func open(_ urls: [URL]) {
         let files = urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }
         guard !files.isEmpty else { return }
         Backdrop.install()
         activate()
-        // Opening the photo a viewer already shows brings that viewer forward.
-        if files.count == 1, let w = windows.first(where: { $0.model.current?.path == files[0].path }) {
+        if let w = window {
+            w.show(files)
+            if w.isMiniaturized { w.deminiaturize(nil) }
             w.makeKeyAndOrderFront(nil)
             return
         }
         let w = QuickViewerWindow(opened: files)
-        windows.append(w)
+        window = w
         Task { await w.present() }
     }
 
@@ -28,7 +29,7 @@ enum QuickViewer {
     }
 
     fileprivate static func closed(_ w: QuickViewerWindow) {
-        windows.removeAll { $0 === w }
+        if window === w { window = nil }
     }
 }
 
@@ -198,9 +199,10 @@ final class QuickViewerModel {
     /// Set from entering full screen until leaving it.
     var isFullScreen = false
 
-    init(photo: Photo) {
-        photos = [photo]
-        current = photo.url
+    init(opened: [URL], first: Photo) {
+        photos = [first]
+        current = first.url
+        open(opened, first: first)
     }
 
     /// Opens the next (+1) or previous (-1) photo; returns false at either end.
@@ -209,6 +211,21 @@ final class QuickViewerModel {
         current = photos[i + delta].url
         return true
     }
+
+    /// Shows `first` at once, then the photos `FolderPhotos.load` finds for `opened`
+    /// (unless something else was opened meanwhile).
+    func open(_ opened: [URL], first: Photo) {
+        photos = [first]
+        current = first.url
+        loads += 1
+        let load = loads
+        Task {
+            let found = await FolderPhotos.load(opened)
+            if load == loads { setPhotos(found) }
+        }
+    }
+
+    @ObservationIgnored private var loads = 0
 
     /// Replaces the list, keeping the open photo.
     func setPhotos(_ new: [Photo]) {
@@ -227,7 +244,7 @@ final class QuickViewerWindow: NSWindow, NSWindowDelegate {
 
     init(opened: [URL]) {
         let first = FolderPhotos.photo(opened[0], picasa: Picasa.load(folder: opened[0].deletingLastPathComponent()))
-        model = QuickViewerModel(photo: first)
+        model = QuickViewerModel(opened: opened, first: first)
         super.init(contentRect: Self.initialFrame(for: first), styleMask: [.borderless, .closable, .miniaturizable, .resizable],
                    backing: .buffered, defer: false)
         hasShadow = true
@@ -254,9 +271,16 @@ final class QuickViewerWindow: NSWindow, NSWindowDelegate {
         sizedFor = first.url
         NotificationCenter.default.addObserver(self, selector: #selector(didEndLiveResize),
                                                name: NSWindow.didEndLiveResizeNotification, object: self)
+    }
 
-        let model = model
-        Task { model.setPhotos(await FolderPhotos.load(opened)) }
+    /// Shows newly opened photos in this window: a photo already in its list is switched to,
+    /// anything else replaces the list.
+    func show(_ opened: [URL]) {
+        if opened.count == 1, let p = model.photos.first(where: { $0.url.path == opened[0].path }) {
+            model.current = p.url
+            return
+        }
+        model.open(opened, first: FolderPhotos.photo(opened[0], picasa: Picasa.load(folder: opened[0].deletingLastPathComponent())))
     }
 
     // Borderless windows cannot become key, and have no buttons for ⌘W and ⌘M to press.
