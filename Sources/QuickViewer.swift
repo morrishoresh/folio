@@ -279,11 +279,33 @@ final class QuickViewerWindow: NSWindow, NSWindowDelegate {
         let size = Self.fittedSize(for: photo, on: screen, factor: sizeFactor)
         let target = constrainFrameRect(NSRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
                                                width: size.width, height: size.height), to: screen)
-        NSAnimationContext.runAnimationGroup { ctx in
+        animatingFrame += 1
+        NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.25
             ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             animator().setFrame(target, display: true)
-        }
+        }, completionHandler: { [weak self] in self?.animatingFrame -= 1 })
+    }
+
+    /// Frame animations running. AppKit runs them as live resizes too, but they are not the user's.
+    private var animatingFrame = 0
+
+    /// The frame when the current resize began.
+    private var resizeStart: NSRect = .zero
+
+    func windowWillStartLiveResize(_ notification: Notification) { resizeStart = frame }
+
+    /// Borderless windows ignore `minSize` when resized by hand, so the size is set here (see `shapedSize`).
+    /// Not `setFrame(_:display:)`: overriding it makes the animated resize on switching photos loop through
+    /// SwiftUI's constraint updates until AppKit throws.
+    func windowWillResize(_ sender: NSWindow, to proposed: NSSize) -> NSSize {
+        guard animatingFrame == 0, resizeStart.width > 0, resizeStart.height > 0 else { return proposed }
+        let shape = Self.shape(of: model.photos.first { $0.url == sizedFor })
+        // Whichever side the drag has changed more since it began sets the scale.
+        let dw = abs(proposed.width - resizeStart.width) / resizeStart.width
+        let dh = abs(proposed.height - resizeStart.height) / resizeStart.height
+        let scale = dw >= dh ? proposed.width / shape.width : proposed.height / shape.height
+        return Self.shapedSize(shape, scale: scale, on: screen)
     }
 
     /// Resizing by hand sets how much larger or smaller than the default every photo is shown.
@@ -316,12 +338,13 @@ final class QuickViewerWindow: NSWindow, NSWindowDelegate {
         setFrame(target.insetBy(dx: target.width * 0.04, dy: target.height * 0.04), display: false)
         QuickViewer.activate()
         makeKeyAndOrderFront(nil)
+        animatingFrame += 1
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.28
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().setFrame(target, display: true)
             animator().alphaValue = 1
-        }, completionHandler: nil)
+        }, completionHandler: { [weak self] in self?.animatingFrame -= 1 })
     }
 
     /// The photo at up to 75% of the screen, centered on the whole screen (not the area left by the
@@ -336,16 +359,33 @@ final class QuickViewerWindow: NSWindow, NSWindowDelegate {
         return NSRect(x: x, y: y, width: size.width, height: size.height)
     }
 
-    /// The photo's shape at up to 75% of the screen, whatever its pixel size, times `factor`,
-    /// within the screen and never smaller than the minimum size.
+    /// The photo's shape at up to 75% of the screen, whatever its pixel size, times `factor`.
     private static func fittedSize(for photo: Photo, on screen: NSScreen?, factor: CGFloat) -> NSSize {
-        let visible = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        var size = photo.displaySize
-        if size.width < 1 || size.height < 1 { size = CGSize(width: 4, height: 3) }
-        var scale = min(visible.width * 0.75 / size.width, visible.height * 0.75 / size.height) * factor
-        scale = min(scale, visible.width / size.width, visible.height / size.height)
-        return NSSize(width: max(minimum.width, (size.width * scale).rounded()),
-                      height: max(minimum.height, (size.height * scale).rounded()))
+        let shape = shape(of: photo)
+        let visible = visibleSize(of: screen)
+        let scale = min(visible.width * 0.75 / shape.width, visible.height * 0.75 / shape.height) * factor
+        return shapedSize(shape, scale: scale, on: screen)
+    }
+
+    private static func shape(of photo: Photo?) -> CGSize {
+        let size = photo?.displaySize ?? .zero
+        return size.width < 1 || size.height < 1 ? CGSize(width: 4, height: 3) : size
+    }
+
+    private static func visibleSize(of screen: NSScreen?) -> NSSize {
+        (screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
+    }
+
+    /// `shape` times `scale`, within the screen and never below the minimum size, so switching photos and
+    /// resizing by hand give the same window. Only a shape whose minimum does not fit on the screen is given up,
+    /// by limiting the side that is too long.
+    private static func shapedSize(_ shape: CGSize, scale: CGFloat, on screen: NSScreen?) -> NSSize {
+        let visible = visibleSize(of: screen)
+        // At most the screen, at least the minimum size; when both cannot hold, the minimum wins.
+        var scale = min(scale, visible.width / shape.width, visible.height / shape.height)
+        scale = max(scale, minimum.width / shape.width, minimum.height / shape.height)
+        return NSSize(width: min(max(minimum.width, visible.width), (shape.width * scale).rounded()),
+                      height: min(max(minimum.height, visible.height), (shape.height * scale).rounded()))
     }
 }
 
