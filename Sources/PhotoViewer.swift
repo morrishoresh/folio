@@ -7,7 +7,6 @@ struct PhotoViewer: View {
     let onSlideshow: (URL) -> Void
 
     @AppStorage("viewerShowsInfo") private var showInfo = true
-    @AppStorage("viewerShowsFaces") private var showFaces = false
     @State private var zoom = ZoomController()
     /// The thumbnail strip slides in when the pointer nears the bottom edge and out after it leaves,
     /// unless brought in with T (pinned) until T is pressed again.
@@ -27,7 +26,7 @@ struct PhotoViewer: View {
             return true
         }
         ZStack(alignment: .bottom) {
-            PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
+            PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), zoom: zoom)
             SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
             InfoOverlay(photo: photo, top: Filmstrip.margin, shown: showInfo)
             if photos.count > 1 {
@@ -53,10 +52,9 @@ struct PhotoViewer: View {
         .onKeyPress(.downArrow) { zoom.isZoomed ? pan(0, 0.15) : .ignored }
         .onKeyPress(.escape) { current = nil; return .handled }
         .onKeyPress(.return) { current = nil; return .handled }
-        .onKeyPress(characters: .init(charactersIn: "iIfFtT+=-01")) { press in
+        .onKeyPress(characters: .init(charactersIn: "iItT+=-01")) { press in
             switch press.characters.lowercased() {
             case "i": showInfo.toggle()
-            case "f": showFaces.toggle()
             case "t": strip.toggle()
             case "+", "=": zoom.zoomIn()
             case "-": zoom.zoomOut()
@@ -196,7 +194,6 @@ struct PhotoCanvas: View {
     let photo: Photo
     let previous: Photo?
     let next: Photo?
-    let showFaces: Bool
     let zoom: ZoomController
     /// The image is tagged with its photo, so a new photo never shows the previous one's image.
     @State private var loaded: (url: URL, image: CGImage)?
@@ -218,7 +215,7 @@ struct PhotoCanvas: View {
 
     var body: some View {
         ZoomableImage(photoID: photo.url, image: loaded?.url == photo.url ? loaded?.image : nil, pixelSize: pixelSize,
-                      faces: showFaces ? photo.displayFaces : [], previous: neighborImage(previous),
+                      previous: neighborImage(previous),
                       next: neighborImage(next), controller: zoom)
             .task(id: "\(previous?.url.path ?? "")|\(next?.url.path ?? "")") {
                 var images: [URL: CGImage] = [:]

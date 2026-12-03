@@ -177,16 +177,6 @@ struct Photo: Identifiable, Hashable, Codable {
     var keywords: [String] { Self.union(embedded.keywords, picasa?.keywords ?? []) }
     var people: [String] { Self.union(embedded.faces.map(\.name), picasa?.faces.map(\.name) ?? []) }
 
-    /// Faces positioned on the image as displayed, after Picasa's rotation.
-    /// (Once the converter bakes the rotation into EXIF orientation, it removes it from .picasa.ini.)
-    var displayFaces: [Face] {
-        var seen = Set<String>()
-        return (embedded.faces + (picasa?.faces ?? [])).compactMap { f in
-            guard seen.insert(f.name.lowercased()).inserted else { return nil }
-            return Face(name: f.name, rect: ImageLoader.rotate(f.rect, quarterTurns: rotation))
-        }
-    }
-
     var caption: String? {
         if let c = embedded.caption, !c.isEmpty { return c }
         return picasa?.caption

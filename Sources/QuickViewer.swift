@@ -482,7 +482,7 @@ struct QuickViewerView: View {
         // A full-screen window cannot be moved, so the top of the photo pans and swipes like the rest.
         let _ = zoom.windowDragZone = model.isFullScreen ? 0 : ZoomController.topRevealZone
         ZStack {
-            PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: false, zoom: zoom)
+            PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), zoom: zoom)
             SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
             InfoOverlay(photo: photo, top: ControlPanel.height + 8, shown: showInfo)
             if photos.count > 1 {

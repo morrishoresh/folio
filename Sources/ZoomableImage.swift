@@ -100,7 +100,6 @@ struct ZoomableImage: NSViewRepresentable {
     let image: CGImage?
     /// Size of the full-resolution image as displayed (after orientation and Picasa rotation), in pixels.
     let pixelSize: CGSize
-    let faces: [Face]
     /// Screen-sized images of the previous and next photos, shown beside this one while dragging or sliding.
     let previous: NeighborImage?
     let next: NeighborImage?
@@ -116,7 +115,7 @@ struct ZoomableImage: NSViewRepresentable {
     func updateNSView(_ v: ZoomScrollView, context: Context) {
         v.controller = controller
         controller.view = v
-        v.show(photoID: photoID, image: image, pixelSize: pixelSize, faces: faces, previous: previous, next: next)
+        v.show(photoID: photoID, image: image, pixelSize: pixelSize, previous: previous, next: next)
     }
 }
 
@@ -271,8 +270,7 @@ final class ZoomScrollView: NSScrollView {
         reportState()
     }
 
-    func show(photoID: URL, image: CGImage?, pixelSize: CGSize, faces: [Face], previous: NeighborImage?, next: NeighborImage?) {
-        canvas.faces = faces
+    func show(photoID: URL, image: CGImage?, pixelSize: CGSize, previous: NeighborImage?, next: NeighborImage?) {
         var image = image
         let changed = self.photoID != photoID
         if changed {
@@ -444,22 +442,12 @@ final class ZoomScrollView: NSScrollView {
     }
 }
 
-/// Shows the image (as layer contents, so zooming stays sharp) with a face-box overlay; drag pans, double-click zooms.
+/// Shows the image (as layer contents, so zooming stays sharp); drag pans, double-click zooms.
 private final class ImageCanvas: NSView {
     var image: CGImage? {
         didSet { withoutAnimation { imageLayer.contents = image } }
     }
-    var faces: [Face] {
-        get { overlay.faces }
-        set { overlay.faces = newValue }
-    }
-    var magnification: CGFloat {
-        get { overlay.magnification }
-        set {
-            overlay.magnification = newValue
-            layoutNeighbors()
-        }
-    }
+    var magnification: CGFloat = 1 { didSet { layoutNeighbors() } }
     var isZoomed = false { didSet { if isZoomed != oldValue { window?.invalidateCursorRects(for: self) } } }
     private(set) var previous: NeighborImage?
     private(set) var next: NeighborImage?
@@ -471,7 +459,6 @@ private final class ImageCanvas: NSView {
     private let imageLayer = CALayer()
     private let previousLayer = CALayer()
     private let nextLayer = CALayer()
-    private let overlay = FacesOverlay()
     private var dragStart: (point: NSPoint, origin: NSPoint)?
     /// While fitted, a horizontal drag is a swipe to the next or previous photo.
     private var swiping = false
@@ -488,9 +475,6 @@ private final class ImageCanvas: NSView {
         }
         strip.zPosition = -1
         layer?.addSublayer(strip)
-        overlay.frame = bounds
-        overlay.autoresizingMask = [.width, .height]
-        addSubview(overlay)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -666,36 +650,5 @@ private final class ImageCanvas: NSView {
             return
         }
         sv.slide(screenDX < 0 ? 1 : -1)   // drag left: next photo
-    }
-}
-
-/// Named face boxes, with constant on-screen line width and label size whatever the zoom.
-private final class FacesOverlay: NSView {
-    var faces: [Face] = [] { didSet { if faces != oldValue { isHidden = faces.isEmpty; needsDisplay = true } } }
-    var magnification: CGFloat = 1 { didSet { if magnification != oldValue && !faces.isEmpty { needsDisplay = true } } }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let k = 1 / max(magnification, 0.01)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.boldSystemFont(ofSize: 11 * k), .foregroundColor: NSColor.black,
-        ]
-        for face in faces {
-            let r = NSRect(x: face.rect.minX * bounds.width, y: face.rect.minY * bounds.height,
-                           width: face.rect.width * bounds.width, height: face.rect.height * bounds.height)
-            NSColor.systemYellow.setStroke()
-            let path = NSBezierPath(rect: r)
-            path.lineWidth = 2 * k
-            path.stroke()
-            let text = face.name as NSString
-            let size = text.size(withAttributes: attrs)
-            let label = NSRect(x: r.midX - size.width / 2 - 4 * k, y: r.maxY + 3 * k,
-                               width: size.width + 8 * k, height: size.height + 2 * k)
-            NSColor.systemYellow.setFill()
-            NSBezierPath(roundedRect: label, xRadius: 3 * k, yRadius: 3 * k).fill()
-            text.draw(at: NSPoint(x: label.minX + 4 * k, y: label.minY + k), withAttributes: attrs)
-        }
     }
 }
