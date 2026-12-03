@@ -466,7 +466,6 @@ struct QuickViewerView: View {
     let photoChanged: (Photo) -> Void
 
     @AppStorage("quickViewerShowsInfo") private var showInfo = false
-    @AppStorage("viewerShowsFaces") private var showFaces = false
     @State private var zoom = ZoomController()
     /// Each slides in while the pointer is near its edge; T and C keep them shown.
     @State private var strip = HoverPanel()
@@ -483,7 +482,7 @@ struct QuickViewerView: View {
         // A full-screen window cannot be moved, so the top of the photo pans and swipes like the rest.
         let _ = zoom.windowDragZone = model.isFullScreen ? 0 : ZoomController.topRevealZone
         ZStack {
-            PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: showFaces, zoom: zoom)
+            PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), showFaces: false, zoom: zoom)
             SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
             InfoOverlay(photo: photo, top: ControlPanel.height + 8, shown: showInfo)
             if photos.count > 1 {
@@ -496,7 +495,7 @@ struct QuickViewerView: View {
             }
             ControlPanel(window: window, photo: photo, position: "\(index + 1) of \(photos.count)", zoom: zoom,
                          canGoBack: index > 0, canGoForward: index < photos.count - 1,
-                         stripPinned: strip.isPinned, toggleStrip: { strip.toggle() }, showInfo: $showInfo, showFaces: $showFaces,
+                         stripPinned: strip.isPinned, toggleStrip: { strip.toggle() }, showInfo: $showInfo,
                          showSettings: $showSettings)
                 .offset(y: controls.shown ? 0 : -2 * ControlPanel.height)
                 .opacity(controls.shown ? 1 : 0)
@@ -532,10 +531,9 @@ struct QuickViewerView: View {
             if zoom.isZoomed { zoom.fit() } else { window.close() }
             return .handled
         }
-        .onKeyPress(characters: .init(charactersIn: "iIfFtTcC+=-01")) { press in
+        .onKeyPress(characters: .init(charactersIn: "iItTcC+=-01")) { press in
             switch press.characters.lowercased() {
             case "i": showInfo.toggle()
-            case "f": showFaces.toggle()
             case "t": strip.toggle()
             case "c": controls.toggle()
             case "+", "=": zoom.zoomIn()
@@ -574,14 +572,13 @@ private struct ControlPanel: View {
     let stripPinned: Bool
     let toggleStrip: () -> Void
     @Binding var showInfo: Bool
-    @Binding var showFaces: Bool
     @Binding var showSettings: Bool
 
     static let margin: CGFloat = 10
     /// Panel plus its gap to the top edge.
     static let height: CGFloat = 44 + margin
     /// Every button at full size and the name at its minimum width, plus the gaps to the window's sides.
-    static let minWidth: CGFloat = 610
+    static let minWidth: CGFloat = 726
 
     var body: some View {
         HStack(spacing: 2) {
@@ -610,11 +607,12 @@ private struct ControlPanel: View {
             separator
             HUDButton(symbol: "rectangle.bottomthird.inset.filled", help: "Keep the thumbnails shown (T)", isOn: stripPinned,
                       action: toggleStrip)
-            HUDButton(symbol: "person.crop.square", help: "Show face names (F)", isOn: showFaces) { showFaces.toggle() }
             HUDButton(symbol: "info.circle", help: "Show info (I)", isOn: showInfo) { showInfo.toggle() }
+            separator
             HUDButton(symbol: "folder", help: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo.url]) }
+            OpenWithButton(file: photo.url)
             HUDButton(symbol: "gearshape", help: "Settings", isOn: showSettings) { showSettings.toggle() }
-                .popover(isPresented: $showSettings, arrowEdge: .bottom) { ViewerSettings() }
+                .popover(isPresented: $showSettings, arrowEdge: .bottom) { ViewerSettings(file: photo.url) }
         }
         .padding(.horizontal, 8)
         .frame(height: 44)
@@ -632,9 +630,60 @@ private struct ControlPanel: View {
     }
 }
 
-/// The backdrop's look, applied as the sliders move.
+/// Opens the photo in the app chosen in settings (named on the button); the chevron lists every app that opens it.
+private struct OpenWithButton: View {
+    let file: URL
+    @AppStorage(OpenWith.defaultsKey) private var preferredID = ""
+    @State private var anchor = MenuAnchor()
+
+    var body: some View {
+        let app = OpenWith.preferred(preferredID)
+        HStack(spacing: 0) {
+            Button { if let app { OpenWith.open(file, in: app) } } label: {
+                HStack(spacing: 5) {
+                    if let app { Image(nsImage: app.icon) }
+                    Text(app?.name ?? "Open With").font(.system(size: 12, weight: .medium))
+                        .lineLimit(1).truncationMode(.tail)
+                        // As wide as the name, up to 90 pt.
+                        .frame(maxWidth: 90).fixedSize()
+                }
+                .padding(.horizontal, 4)
+            }
+            .buttonStyle(HUDButtonStyle())
+            .help(app.map { "Open in \($0.name)" } ?? "")
+            .disabled(app == nil)
+            Button { showMenu(app) } label: {
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).frame(width: 16)
+            }
+            .buttonStyle(HUDButtonStyle())
+            .help("Open in another app")
+        }
+        .background(MenuAnchorView(anchor: anchor))
+    }
+
+    private func showMenu(_ preferred: OpenWith.App?) {
+        let menu = NSMenu()
+        let apps = OpenWith.apps(for: file)
+        for app in apps {
+            let item = ActionMenuItem(app.name, image: app.icon) { OpenWith.open(file, in: app) }
+            item.state = app.id == preferred?.id ? .on : .off
+            menu.addItem(item)
+        }
+        if apps.isEmpty {
+            let item = NSMenuItem(title: "No apps open this file", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        anchor.popUp(menu)
+    }
+}
+
+/// The backdrop's look, applied as the sliders move, and the Open button's app.
 private struct ViewerSettings: View {
+    let file: URL
     @Bindable private var style = BackdropStyle.shared
+    @AppStorage(OpenWith.defaultsKey) private var preferredID = ""
+    @State private var apps: [OpenWith.App] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -647,9 +696,32 @@ private struct ViewerSettings: View {
                 Spacer()
                 Button("Reset") { style.reset() }.disabled(style.isDefault)
             }
+            Divider()
+            Text("Open With").font(.headline)
+            Picker("Default app", selection: selectedApp) {
+                ForEach(apps) { app in
+                    Label { Text(app.name) } icon: { Image(nsImage: app.icon) }.tag(app.id)
+                }
+            }
         }
         .padding(16)
         .frame(width: 320)
+        .onAppear { apps = appList }
+    }
+
+    /// The chosen app (Preview until one is chosen).
+    private var selectedApp: Binding<String> {
+        Binding(get: { OpenWith.preferred(preferredID)?.id ?? "" }, set: { preferredID = $0 })
+    }
+
+    /// The apps that open the shown photo, plus the chosen one if it does not.
+    private var appList: [OpenWith.App] {
+        var list = OpenWith.apps(for: file)
+        if let chosen = OpenWith.preferred(preferredID), !list.contains(where: { $0.id == chosen.id }) {
+            list.append(chosen)
+            list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+        return list
     }
 
     private func row(_ label: String, _ binding: Binding<Double>, in range: ClosedRange<Double>, value: String) -> some View {
