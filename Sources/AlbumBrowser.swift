@@ -253,12 +253,21 @@ private struct PhotoGrid: View {
 
     private let spacing: CGFloat = 8
 
+    private static var scrollerWidth: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let columns = max(1, Int((geo.size.width - spacing) / (size + spacing)))
+            // Fixed cell width, with room for a legacy scroller kept whether or not it shows: flexible cells
+            // narrowed by the scroller can make the grid short enough to hide it, widen again and show it,
+            // looping until AppKit throws.
+            let width = geo.size.width - Self.scrollerWidth
+            let columns = max(1, Int((width - spacing) / (size + spacing)))
+            let cell = max(1, ((width - spacing) / CGFloat(columns) - spacing).rounded(.down))
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns),
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: spacing), count: columns),
                               spacing: spacing) {
                         ForEach(photos) { photo in
                             Thumbnail(photo: photo, size: size, selected: selection == photo.url)
