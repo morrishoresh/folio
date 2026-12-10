@@ -331,36 +331,63 @@ private struct Thumbnail: View {
     let size: Double
     let selected: Bool
     @State private var image: CGImage?
+    @State private var hovering = false
 
     private var maxPixel: Int { Int((size * 2 / 128).rounded(.up) * 128) }
+    private static let corner: CGFloat = 6
 
+    /// The photo at its own shape, like a print on the grid: rounded corners, a soft shadow that deepens under the
+    /// pointer, and a ring around the photo itself when selected.
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
         ZStack {
-            Color.gray.opacity(0.12)
+            Color.clear
             if let image {
-                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+                    .overlay(alignment: .bottomTrailing) { star }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Self.corner + 3, style: .continuous)
+                            .strokeBorder(Color.accentColor, lineWidth: 3)
+                            .padding(-4)
+                            .opacity(selected ? 1 : 0)
+                    }
+                    .shadow(color: .black.opacity(hovering ? 0.45 : 0.3), radius: hovering ? 8 : 3, y: hovering ? 4 : 1.5)
+                    .scaleEffect(hovering && !selected ? 1.02 : 1)
+                    // Room between prints, and for the selection ring.
+                    .padding(max(4, size * 0.04))
+                    .transition(.opacity)
+            } else {
+                shape
+                    .fill(Color.primary.opacity(0.06))
+                    .overlay(Image(systemName: "photo").font(.system(size: size / 6)).foregroundStyle(.tertiary))
+                    .padding(size / 8)
             }
         }
         .aspectRatio(1, contentMode: .fit)
-        .overlay(alignment: .bottomTrailing) {
-            if photo.isStarred {
-                Image(systemName: "star.fill")
-                    .font(.caption)
-                    .foregroundStyle(.yellow)
-                    .shadow(radius: 2)
-                    .padding(5)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 4))
-        .overlay {
-            RoundedRectangle(cornerRadius: 4)
-                .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3)
-        }
+        .animation(.easeOut(duration: 0.2), value: image != nil)
+        .animation(.spring(response: 0.25, dampingFraction: 0.75), value: hovering)
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .help(photo.caption ?? photo.name)
         .task(id: "\(photo.url.path)|\(maxPixel)") {
             image = ImageLoader.shared.cachedThumbnail(photo, maxPixel: maxPixel) ?? image
             image = await ImageLoader.shared.thumbnail(photo, maxPixel: maxPixel) ?? image
+        }
+    }
+
+    /// Yellow star on a dark disc, legible on any photo.
+    @ViewBuilder private var star: some View {
+        if photo.isStarred {
+            Image(systemName: "star.fill")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.yellow)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(.black.opacity(0.45)))
+                .padding(5)
         }
     }
 }

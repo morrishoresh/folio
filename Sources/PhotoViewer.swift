@@ -26,7 +26,7 @@ struct PhotoViewer: View {
             return true
         }
         ZStack(alignment: .bottom) {
-            PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), zoom: zoom)
+            PhotoCanvas(photo: photo, previous: neighbor(-1), next: neighbor(1), zoom: zoom, ambient: true)
             SideArrows(hoverSide: zoom.hoverSide, canGoBack: index > 0, canGoForward: index < photos.count - 1) { zoom.go($0) }
             InfoOverlay(photo: photo, top: Filmstrip.margin, shown: showInfo)
             if photos.count > 1 {
@@ -195,6 +195,8 @@ struct PhotoCanvas: View {
     let previous: Photo?
     let next: Photo?
     let zoom: ZoomController
+    /// Shows the photo over a blurred, dimmed copy of itself instead of black.
+    var ambient = false
     /// The image is tagged with its photo, so a new photo never shows the previous one's image.
     @State private var loaded: (url: URL, image: CGImage)?
     @State private var shownURL: URL?
@@ -216,7 +218,14 @@ struct PhotoCanvas: View {
     var body: some View {
         ZoomableImage(photoID: photo.url, image: loaded?.url == photo.url ? loaded?.image : nil, pixelSize: pixelSize,
                       previous: neighborImage(previous),
-                      next: neighborImage(next), controller: zoom)
+                      next: neighborImage(next), controller: zoom, backdrop: ambient)
+            .background {
+                if ambient {
+                    AmbientBackdrop(id: photo.url, image: [256, 384, 512].lazy.compactMap {
+                        ImageLoader.shared.cached(photo.url, maxPixel: $0, rotation: photo.rotation)
+                    }.first ?? loaded.flatMap { $0.url == photo.url ? $0.image : nil })
+                }
+            }
             .task(id: "\(previous?.url.path ?? "")|\(next?.url.path ?? "")") {
                 var images: [URL: CGImage] = [:]
                 for p in [previous, next].compactMap({ $0 }) {
@@ -248,6 +257,39 @@ struct PhotoCanvas: View {
                       !Task.isCancelled, shownURL == photo.url else { return }
                 loaded = (photo.url, img)
             }
+    }
+}
+
+/// The photo, much enlarged, blurred and dimmed, with darker edges: the photo's colors around it instead of black.
+/// Crossfades when the photo changes.
+struct AmbientBackdrop: View {
+    let id: URL
+    let image: CGImage?
+
+    var body: some View {
+        Color.black
+            .overlay {
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 60, opaque: true)
+                        .saturation(1.2)
+                        .opacity(0.5)
+                        .id(id)
+                        .transition(.opacity)
+                }
+            }
+            .overlay {
+                GeometryReader { geo in
+                    RadialGradient(colors: [.clear, .black.opacity(0.65)], center: .center,
+                                   startRadius: min(geo.size.width, geo.size.height) * 0.3,
+                                   endRadius: max(geo.size.width, geo.size.height) * 0.75)
+                }
+            }
+            .clipped()
+            .animation(.easeInOut(duration: 0.4), value: id)
+            .allowsHitTesting(false)
     }
 }
 

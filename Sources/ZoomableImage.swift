@@ -104,6 +104,8 @@ struct ZoomableImage: NSViewRepresentable {
     let previous: NeighborImage?
     let next: NeighborImage?
     let controller: ZoomController
+    /// Transparent around the photo, which casts a shadow, so a backdrop behind the view shows.
+    var backdrop = false
 
     func makeNSView(context: Context) -> ZoomScrollView {
         let v = ZoomScrollView()
@@ -115,6 +117,7 @@ struct ZoomableImage: NSViewRepresentable {
     func updateNSView(_ v: ZoomScrollView, context: Context) {
         v.controller = controller
         controller.view = v
+        if v.showsBackdrop != backdrop { v.showsBackdrop = backdrop }
         v.show(photoID: photoID, image: image, pixelSize: pixelSize, previous: previous, next: next)
     }
 }
@@ -170,6 +173,15 @@ final class ZoomScrollView: NSScrollView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// See ZoomableImage.backdrop.
+    var showsBackdrop = false {
+        didSet {
+            drawsBackground = !showsBackdrop
+            contentView.drawsBackground = !showsBackdrop
+            canvas.castsShadow = showsBackdrop
+        }
+    }
 
     // The pointer position is tracked here, in AppKit: SwiftUI hover does not see the pointer over this view.
     private var tracking: NSTrackingArea?
@@ -455,7 +467,14 @@ private final class ImageCanvas: NSView {
     var image: CGImage? {
         didSet { withoutAnimation { imageLayer.contents = image } }
     }
-    var magnification: CGFloat = 1 { didSet { layoutNeighbors() } }
+    var magnification: CGFloat = 1 {
+        didSet {
+            layoutNeighbors()
+            updateShadow()
+        }
+    }
+    /// A soft shadow under the photo, the same size on screen at any magnification.
+    var castsShadow = false { didSet { updateShadow() } }
     var isZoomed = false { didSet { if isZoomed != oldValue { window?.invalidateCursorRects(for: self) } } }
     private(set) var previous: NeighborImage?
     private(set) var next: NeighborImage?
@@ -497,6 +516,18 @@ private final class ImageCanvas: NSView {
             imageLayer.frame = bounds
         }
         layoutNeighbors()
+        updateShadow()
+    }
+
+    private func updateShadow() {
+        withoutAnimation {
+            let scale = 1 / max(magnification, 0.01)
+            imageLayer.shadowOpacity = castsShadow ? 0.55 : 0
+            imageLayer.shadowRadius = 18 * scale
+            // The view is flipped: a positive height moves the shadow down.
+            imageLayer.shadowOffset = CGSize(width: 0, height: 6 * scale)
+            imageLayer.shadowPath = castsShadow ? CGPath(rect: imageLayer.bounds, transform: nil) : nil
+        }
     }
 
     private func withoutAnimation(_ body: () -> Void) {

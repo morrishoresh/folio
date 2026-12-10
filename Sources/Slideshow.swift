@@ -82,6 +82,8 @@ private struct SlideshowView: View {
     private struct Slide: Equatable {
         let index: Int
         let image: CGImage?
+        /// A small copy of `image`, for the blurred backdrop.
+        let backdrop: CGImage?
         static func == (a: Slide, b: Slide) -> Bool { a.index == b.index && a.image === b.image }
     }
 
@@ -92,11 +94,17 @@ private struct SlideshowView: View {
     @State private var paused = false
     @State private var showHelp = true
     @State private var finished = false
+    /// The pause or play symbol shown briefly in the middle when pausing or resuming.
+    @State private var flash: String?
     @FocusState private var focused: Bool
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+            if let slide {
+                AmbientBackdrop(id: photos[slide.index].url, image: slide.backdrop)
+                    .ignoresSafeArea()
+            }
             // Additive crossfade: outgoing at (1 - fade) plus incoming at fade always sums to full
             // brightness over the black background, so there is no dip to dark halfway through.
             ZStack {
@@ -115,43 +123,52 @@ private struct SlideshowView: View {
                 }
             }
             .compositingGroup()
+            // Lifts the photo off the backdrop.
+            .shadow(color: .black.opacity(0.6), radius: 30, y: 8)
             .ignoresSafeArea()
+            if settings.showCaption, let slide, let caption = photos[slide.index].caption {
+                CaptionBand(caption: caption)
+                    .id(slide.index)
+                    .transition(.opacity)
+            }
             VStack {
                 if showHelp {
-                    Text("Space pause  ·  ← → previous / next  ·  Esc exit")
-                        .padding(8)
-                        .background(.black.opacity(0.6), in: Capsule())
-                        .transition(.opacity)
+                    KeyHints()
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 Spacer()
                 if paused || finished {
                     Label(finished ? "End of slideshow" : "Paused", systemImage: finished ? "stop.fill" : "pause.fill")
-                        .padding(8)
-                        .background(.black.opacity(0.6), in: Capsule())
-                }
-                if settings.showCaption, let slide, let caption = photos[slide.index].caption {
-                    Text(caption)
-                        .font(.title2)
-                        .multilineTextAlignment(.center)
+                        .font(.callout.weight(.medium))
                         .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
-                        .padding(.bottom, 30)
-                        .id(slide.index)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .environment(\.colorScheme, .dark)
                         .transition(.opacity)
+                        .padding(.bottom, settings.showCaption ? 110 : 40)
                 }
             }
             .foregroundStyle(.white)
             .padding(.top, 30)
+            if let flash {
+                Image(systemName: flash)
+                    .font(.system(size: 40, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 110, height: 110)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .environment(\.colorScheme, .dark)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+            }
         }
+        .animation(.easeInOut(duration: 0.25), value: paused || finished)
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
         .onKeyPress(.escape) { close(); return .handled }
-        .onKeyPress(.space) { paused.toggle(); finished = false; return .handled }
+        .onKeyPress(.space) { togglePause(); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
-        .onTapGesture { paused.toggle() }
+        .onTapGesture { togglePause() }
         .task { await show(0) }
         .task {
             try? await Task.sleep(for: .seconds(3))
@@ -171,6 +188,17 @@ private struct SlideshowView: View {
         }
     }
 
+    private func togglePause() {
+        paused.toggle()
+        finished = false
+        let symbol = paused ? "pause.fill" : "play.fill"
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { flash = symbol }
+        Task {
+            try? await Task.sleep(for: .seconds(0.6))
+            if flash == symbol { withAnimation(.easeOut(duration: 0.3)) { flash = nil } }
+        }
+    }
+
     private func step(_ delta: Int) {
         guard let i = slide?.index else { return }
         finished = false
@@ -182,7 +210,7 @@ private struct SlideshowView: View {
         let image = await ImageLoader.shared.image(p.url, maxPixel: maxPixel, rotation: p.rotation)
         NSCursor.setHiddenUntilMouseMoves(true)
         let duration = 0.8
-        let next = Slide(index: i, image: image)
+        let next = Slide(index: i, image: image, backdrop: image.flatMap { Self.small($0) })
         if settings.fade, slide != nil {
             previous = slide
             fade = 0
@@ -199,5 +227,69 @@ private struct SlideshowView: View {
         }
         let n = photos[(i + 1) % photos.count]
         Task { _ = await ImageLoader.shared.image(n.url, maxPixel: maxPixel, rotation: n.rotation) }
+    }
+
+    /// `image` at most 256 pixels on its long side: blurring the full screen-sized image would cost far more.
+    private static func small(_ image: CGImage) -> CGImage? {
+        let scale = min(1, 256 / CGFloat(max(image.width, image.height)))
+        let width = max(1, Int(CGFloat(image.width) * scale)), height = max(1, Int(CGFloat(image.height) * scale))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
+    }
+}
+
+/// The keys, as key caps, shown for a few seconds when the slideshow starts.
+private struct KeyHints: View {
+    var body: some View {
+        HStack(spacing: 18) {
+            hint(["Space"], "Pause")
+            hint(["←", "→"], "Previous / next")
+            hint(["Esc"], "Exit")
+        }
+        .font(.callout)
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .background(.ultraThinMaterial, in: Capsule())
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func hint(_ keys: [String], _ label: String) -> some View {
+        HStack(spacing: 6) {
+            ForEach(keys, id: \.self) { key in
+                Text(key)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .frame(minWidth: 22, minHeight: 20)
+                    .padding(.horizontal, key.count > 1 ? 5 : 0)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.white.opacity(0.15)))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+            }
+            Text(label).foregroundStyle(.white.opacity(0.85))
+        }
+    }
+}
+
+/// The caption over a dark gradient rising from the bottom edge, so it reads on any photo without a box.
+private struct CaptionBand: View {
+    let caption: String
+
+    var body: some View {
+        VStack {
+            Spacer()
+            Text(caption)
+                .font(.title2.weight(.medium))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+                .padding(.horizontal, 60)
+                .padding(.top, 60)
+                .padding(.bottom, 44)
+                .frame(maxWidth: .infinity)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom))
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 }
