@@ -207,6 +207,14 @@ final class ZoomScrollView: NSScrollView {
         if isInWindowDragZone(event) { window?.performDrag(with: event) } else { super.mouseDown(with: event) }
     }
 
+    // Right clicks on the canvas come here too: it has no menu, so it passes the event up.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let photoID else { return nil }
+        let menu = NSMenu()
+        menu.addItem(ActionMenuItem("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photoID]) })
+        return menu
+    }
+
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         controller?.setPointerNearBottom(false)

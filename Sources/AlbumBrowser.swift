@@ -166,6 +166,16 @@ struct AlbumBrowser: View {
             }
             ToolbarGap()
             ToolbarItem {
+                // The viewed photo in the photo viewer, the selected one in the grid.
+                let shown = viewing ?? selection
+                Button { if let shown { NSWorkspace.shared.activateFileViewerSelecting([shown]) } } label: {
+                    Label("Show in Finder", systemImage: "folder")
+                }
+                .disabled(shown == nil)
+                .help("Show the photo in Finder")
+            }
+            ToolbarGap()
+            ToolbarItem {
                 Menu {
                     Button(albums.count == 1 ? "Rescan Album" : "Rescan \(albums.count) Albums") { albums.forEach(library.rescan) }
                     Divider()
