@@ -93,6 +93,13 @@ private enum Backdrop {
                 MainActor.assumeIsolated { scheduleUpdate() }
             }
         }
+        // A click on the desktop can go to Finder without activating it, leaving the viewer active
+        // and the backdrop up. A click any other app receives therefore deactivates the viewer.
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { _ in
+            MainActor.assumeIsolated {
+                if NSApp.isActive { NSApp.deactivate() }
+            }
+        }
     }
 
     /// Coalesced, so moving main status between two viewers does not flash the backdrop out and in.
