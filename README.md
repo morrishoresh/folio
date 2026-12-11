@@ -100,4 +100,4 @@ Requires Xcode (SwiftUI macros are not in the Command Line Tools). macOS 14+.
 
 - Direction of Picasa's `rotate=rotate(n)` (taken as n × 90° clockwise) and whether face rectangles are relative to the rotated image are not verified against a real Picasa library. Check a few rotated photos with faces before converting.
 - HEIC rotation is not converted (stays in `.picasa.ini`).
-- Folio is ad-hoc signed, so macOS asks again for Pictures/Desktop folder access after each rebuild.
+- Built with `--cert IDENTITY` or `--bundle-id`, Pictures/Desktop folder access carries over to new builds; signed ad hoc (the default), macOS asks again after each rebuild.
