@@ -109,13 +109,19 @@ private enum Backdrop {
         let mouse = NSEvent.mouseLocation
         let point = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mouse.y)
         let me = ProcessInfo.processInfo.processIdentifier
+        let backdrop = Set(windows.map(\.windowNumber))
         for info in list {
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
                   (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
                   let dict = info[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: dict), bounds.contains(point),
-                  // Not an app: the cursor and other Window Server windows.
-                  let app = NSRunningApplication(processIdentifier: pid) else { continue }
+                  let bounds = CGRect(dictionaryRepresentation: dict), bounds.contains(point) else { continue }
+            if pid == me {
+                // The monitor also sees some clicks on the viewer's own windows.
+                if let number = info[kCGWindowNumber as String] as? Int, backdrop.contains(number) { continue }
+                return
+            }
+            // Not an app: the cursor and other Window Server windows.
+            guard let app = NSRunningApplication(processIdentifier: pid) else { continue }
             NSApp.yieldActivation(to: app)
             app.activate(from: .current, options: [])
             return
