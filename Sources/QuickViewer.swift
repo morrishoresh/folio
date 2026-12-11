@@ -94,11 +94,31 @@ private enum Backdrop {
             }
         }
         // A click on the desktop can go to Finder without activating it, leaving the viewer active
-        // and the backdrop up. A click any other app receives therefore deactivates the viewer.
+        // and the backdrop up. A click any other app receives therefore activates that app.
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { _ in
-            MainActor.assumeIsolated {
-                if NSApp.isActive { NSApp.deactivate() }
-            }
+            MainActor.assumeIsolated { activateClickedApp() }
+        }
+    }
+
+    /// Activates the app owning the frontmost window under the pointer. `NSApp.deactivate()` does not:
+    /// the viewer stays active.
+    private static func activateClickedApp() {
+        guard NSApp.isActive,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return }
+        // Window bounds have their origin at the top left of the primary screen.
+        let mouse = NSEvent.mouseLocation
+        let point = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - mouse.y)
+        let me = ProcessInfo.processInfo.processIdentifier
+        for info in list {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+                  (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
+                  let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict), bounds.contains(point),
+                  // Not an app: the cursor and other Window Server windows.
+                  let app = NSRunningApplication(processIdentifier: pid) else { continue }
+            NSApp.yieldActivation(to: app)
+            app.activate(from: .current, options: [])
+            return
         }
     }
 
